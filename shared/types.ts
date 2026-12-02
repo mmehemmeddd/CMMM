@@ -12,15 +12,7 @@ export type ManagementModelId =
 
 export type RuleTag = 'teacher_sets' | 'we_set_together' | 'students_decide';
 
-export type StageId =
-  | 'lobby'
-  | 'move'
-  | 'entry'
-  | 'read'
-  | 'decide'
-  | 'build'
-  | 'share'
-  | 'exit';
+export type StageId = 'read' | 'decide' | 'build' | 'share' | 'exit';
 
 export type EntryVote = 'quiet' | 'buzzing';
 
@@ -36,10 +28,10 @@ export interface TimerState {
 export interface Student {
   id: string;
   name: string;
-  groupId: PhilosophyId | null;
-  arrivedInGroup: boolean;
+  groupId: PhilosophyId;
   joinedAt: number;
   connected: boolean;
+  disconnectedAt: number | null;
   cardsFlippedCount: number;
   entryVote: EntryVote | null;
   score: number;
@@ -84,6 +76,7 @@ export interface GroupProposal {
 
 export interface GroupWorkspace {
   groupId: PhilosophyId;
+  writerOverrides: Partial<Record<'decide' | 'build', string>>;
   scenarioMoveId: string | null;
   scenarioResponse: string;
   scenarioAuthors: string[];
@@ -144,10 +137,7 @@ export interface RoomState {
   createdAt: number;
   expectedStudents: number;
   stage: StageId;
-  unlockedStage: StageId;
-  groupsDrawn: boolean;
-  redrawCount: number;
-  revealTriggeredAt: number | null;
+  sessionPaused: boolean;
   timer: TimerState;
   students: Record<string, Student>;
   groups: Record<PhilosophyId, GroupWorkspace>;

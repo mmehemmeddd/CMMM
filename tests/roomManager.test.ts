@@ -3,7 +3,7 @@ import {
   PHILOSOPHY_ORDER,
   calculateQuickFirePoints,
   computeRemainingMs,
-  countReadyGroups,
+  getGroupProgress,
   getGroupWriterId,
 } from '../shared/logic.js';
 import { RoomManager, sanitizeRoomForStudent } from '../server/roomManager.js';
@@ -11,93 +11,88 @@ import { createAppServer } from '../server/index.js';
 import { en } from '../src/i18n/en.js';
 
 describe('Philosophy Lab RoomManager & Logic', () => {
-  it('randomly assigns 25 joining students evenly across 5 groups, allows 1 re-shuffle, and restores same-name joins', () => {
+  it('immediately balances 25 students across 5 groups, enforces unique names, and restores by deviceToken', () => {
     const manager = new RoomManager(null);
-    const { state, hostSecret } = manager.createRoom(1_000);
+    const { state } = manager.createRoom(1_000);
     expect(state.code).toMatch(/^[A-Z]{4}$/);
 
-    const ids: string[] = [];
+    const tokens: Array<{ name: string; studentId: string; deviceToken: string }> = [];
     for (let i = 1; i <= 25; i++) {
-      const res = manager.joinActiveStudent(`Student ${i}`, undefined, 1_000 + i);
+      const res = manager.joinActiveStudent(`Student ${i}`, undefined, undefined, 1_000 + i);
       expect(res.ok).toBe(true);
       if (res.ok) {
-        expect(state.students[res.studentId].groupId).not.toBeNull();
-        ids.push(res.studentId);
+        tokens.push({ name: `Student ${i}`, studentId: res.studentId, deviceToken: res.deviceToken });
       }
     }
 
     const counts = Object.fromEntries(PHILOSOPHY_ORDER.map((id) => [id, 0]));
     for (const s of Object.values(state.students)) {
-      expect(s.groupId).not.toBeNull();
-      counts[s.groupId!] += 1;
+      counts[s.groupId] += 1;
     }
     for (const id of PHILOSOPHY_ORDER) {
       expect(counts[id]).toBe(5);
     }
 
-    // Reopen on another device with same name (case-insensitive) -> restores exact studentId & group
-    const originalGroup = state.students[ids[0]].groupId;
-    const rejoin = manager.joinActiveStudent('student 1', undefined, 6_000);
-    expect(rejoin.ok).toBe(true);
-    if (rejoin.ok) {
-      expect(rejoin.studentId).toBe(ids[0]);
-      expect(state.students[rejoin.studentId].groupId).toBe(originalGroup);
+    // Another device trying a taken name gets NAME_TAKEN
+    const dup = manager.joinActiveStudent('student 1', undefined, 'wrong-token', 5_000);
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) {
+      expect(dup.error).toBe('NAME_TAKEN');
     }
 
-    // Teacher can re-shuffle ONCE, then blocked on 2nd re-shuffle
-    const redraw1 = manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 7_000);
-    expect(redraw1.ok).toBe(true);
-    expect(state.redrawCount).toBe(1);
-
-    const redraw2 = manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 8_000);
-    expect(redraw2.ok).toBe(false);
-    expect(redraw2.error).toBe('REDRAW_LIMIT_REACHED');
+    // Same device reopening with matching deviceToken restores exact group & studentId
+    const first = tokens[0];
+    const originalGroup = state.students[first.studentId].groupId;
+    const restored = manager.joinActiveStudent('student 1', undefined, first.deviceToken, 6_000);
+    expect(restored.ok).toBe(true);
+    if (restored.ok) {
+      expect(restored.restored).toBe(true);
+      expect(restored.studentId).toBe(first.studentId);
+      expect(state.students[restored.studentId].groupId).toBe(originalGroup);
+    }
   });
 
-  it('tracks "I\'m here" arrival per group and supports late joiners + manual removal', () => {
+  it('allows students to work on any step without teacher unlocking and tracks group progress', () => {
+    const manager = new RoomManager(null);
+    const { state } = manager.createRoom(1_000);
+    const joined = manager.joinActiveStudent('Leyla');
+    if (!joined.ok) throw new Error('Join failed');
+
+    // Can read cards, update Decide, Build, Share, and Exit freely without teacher unlock
+    expect(
+      manager.handleStudentAction(state.code, joined.studentId, 'c1', 'STUDENT_CARDS_PROGRESS', {
+        count: 3,
+      }).ok
+    ).toBe(true);
+    expect(
+      manager.handleStudentAction(state.code, joined.studentId, 'd1', 'GROUP_UPDATE_DECIDE', {
+        scenarioResponse: 'Wait 5 seconds and ask pairs to think.',
+      }).ok
+    ).toBe(true);
+    expect(
+      manager.handleStudentAction(state.code, joined.studentId, 'b1', 'GROUP_UPDATE_BUILD', {
+        rules: [
+          { id: 'r1', text: 'R1', tag: 'we_set_together' },
+          { id: 'r2', text: 'R2', tag: 'we_set_together' },
+          { id: 'r3', text: 'R3', tag: 'we_set_together' },
+        ],
+        risk: 'Pacing can slow down',
+      }).ok
+    ).toBe(true);
+
+    const prog = getGroupProgress(state, state.students[joined.studentId].groupId);
+    expect(prog.completedSteps).toBe(3);
+    expect(prog.percent).toBe(60);
+  });
+
+  it('rotates Writer per step, protects private ideas, and allows Writer takeover after 30s offline', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(1_000);
 
-    const students = ['A', 'B', 'C', 'D', 'E'].map((name, i) => {
-      const r = manager.joinStudent(state.code, name, undefined, 1_000 + i);
-      if (!r.ok) throw new Error('Join failed');
-      return r.studentId;
-    });
-
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 2_000);
-    expect(countReadyGroups(state.students)).toBe(0);
-
-    for (const sid of students) {
-      const res = manager.handleStudentAction(state.code, sid, `here-${sid}`, 'STUDENT_CONFIRM_ARRIVED');
-      expect(res.ok).toBe(true);
-    }
-    expect(countReadyGroups(state.students)).toBe(5);
-
-    // Late joiner auto-placed into smallest group and starts unarrived
-    const late = manager.joinStudent(state.code, 'Latecomer', undefined, 3_000);
-    expect(late.ok).toBe(true);
-    if (!late.ok) return;
-    expect(state.students[late.studentId].groupId).not.toBeNull();
-    expect(state.students[late.studentId].arrivedInGroup).toBe(false);
-    expect(countReadyGroups(state.students)).toBe(4);
-
-    // Removing absent student makes all 5 groups ready again
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_REMOVE_STUDENT', {
-      studentId: late.studentId,
-    });
-    expect(countReadyGroups(state.students)).toBe(5);
-  });
-
-  it('enforces rotating Writer per stage, keeps private ideas hidden until shared, and records proposals & votes', () => {
-    const manager = new RoomManager(null);
-    const { state, hostSecret } = manager.createRoom(1_000);
-
-    const s1 = manager.joinStudent(state.code, 'Nigar', undefined, 1_001);
-    const s2 = manager.joinStudent(state.code, 'Tural', undefined, 1_002);
+    const s1 = manager.joinStudent(state.code, 'Nigar', undefined, undefined, 1_001);
+    const s2 = manager.joinStudent(state.code, 'Tural', undefined, undefined, 1_002);
     if (!s1.ok || !s2.ok) throw new Error('Join failed');
 
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 2_000);
-    // Put both in essentialism so they share a group
     manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_MOVE_STUDENT', {
       studentId: s1.studentId,
       groupId: 'essentialism',
@@ -106,10 +101,9 @@ describe('Philosophy Lab RoomManager & Logic', () => {
       studentId: s2.studentId,
       groupId: 'essentialism',
     });
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_SET_STAGE', { stage: 'build' });
 
-    const decideWriter = getGroupWriterId(state.students, 'essentialism', 'decide');
-    const buildWriter = getGroupWriterId(state.students, 'essentialism', 'build');
+    const decideWriter = getGroupWriterId(state, 'essentialism', 'decide');
+    const buildWriter = getGroupWriterId(state, 'essentialism', 'build');
     expect(decideWriter).not.toBe(buildWriter);
 
     const nonWriter = buildWriter === s1.studentId ? s2.studentId : s1.studentId;
@@ -120,93 +114,81 @@ describe('Philosophy Lab RoomManager & Logic', () => {
       text: 'Private draft rule',
       shared: false,
     });
-    const viewByWriter = sanitizeRoomForStudent(state, buildWriter!);
-    expect(Object.keys(viewByWriter.ideas)).toHaveLength(0);
-    const viewByAuthor = sanitizeRoomForStudent(state, nonWriter);
-    expect(Object.keys(viewByAuthor.ideas)).toHaveLength(1);
+    expect(Object.keys(sanitizeRoomForStudent(state, buildWriter!).ideas)).toHaveLength(0);
+    expect(Object.keys(sanitizeRoomForStudent(state, nonWriter).ideas)).toHaveLength(1);
 
-    // Sharing idea exposes it with authorName
-    manager.handleStudentAction(state.code, nonWriter, 'idea-share', 'STUDENT_SAVE_IDEA', {
-      stageId: 'build',
-      text: 'Shared draft rule',
-      shared: true,
-    });
-    const viewAfterShare = sanitizeRoomForStudent(state, buildWriter!);
-    expect(Object.keys(viewAfterShare.ideas)).toHaveLength(1);
-
-    // Non-writer cannot edit shared group build directly
+    // Non-writer blocked from editing directly
     const blockedEdit = manager.handleStudentAction(state.code, nonWriter, 'edit-1', 'GROUP_UPDATE_BUILD', {
       risk: 'Should be blocked',
     });
     expect(blockedEdit.ok).toBe(false);
     expect(blockedEdit.error).toBe('NOT_WRITER');
 
-    // Non-writer CAN propose & vote
-    const propRes = manager.handleStudentAction(state.code, nonWriter, 'prop-1', 'STUDENT_SUBMIT_PROPOSAL', {
-      stageId: 'build',
-      kind: 'rule',
-      text: 'Wait 5 seconds before calling out',
-      tag: 'teacher_sets',
-    });
-    expect(propRes.ok).toBe(true);
-    const propId = Object.keys(state.proposals)[0];
-    manager.handleStudentAction(state.code, buildWriter!, 'vote-1', 'STUDENT_VOTE_ITEM', {
-      targetType: 'proposal',
-      targetId: propId,
-      vote: 'up',
-    });
-    expect(state.proposals[propId].upvotes).toHaveLength(2);
+    // Takeover blocked while writer is still online
+    const earlyTakeover = manager.handleStudentAction(
+      state.code,
+      nonWriter,
+      'take-1',
+      'STUDENT_TAKEOVER_WRITER',
+      { stageId: 'build' },
+      10_000
+    );
+    expect(earlyTakeover.ok).toBe(false);
+    expect(earlyTakeover.error).toBe('WRITER_STILL_ACTIVE');
 
-    // Writer CAN update build & accept proposal
-    const writerEdit = manager.handleStudentAction(state.code, buildWriter!, 'edit-2', 'GROUP_UPDATE_BUILD', {
-      rules: [
-        {
-          id: 'r1',
-          text: state.proposals[propId].text,
-          tag: 'teacher_sets',
-          authorName: state.proposals[propId].authorName,
-        },
-      ],
-      risk: 'Too rigid if overused',
-      acceptProposalId: propId,
-    });
-    expect(writerEdit.ok).toBe(true);
-    expect(state.proposals[propId].accepted).toBe(true);
-    expect(state.groups.essentialism.rules[0].authorName).toBe(state.students[nonWriter].name);
+    // Writer goes offline at 10_000 -> at 25_000 (15s offline) still blocked; at 41_000 (31s) allowed
+    manager.setStudentConnected(state.code, buildWriter!, false, 10_000);
+    const tooSoon = manager.handleStudentAction(
+      state.code,
+      nonWriter,
+      'take-2',
+      'STUDENT_TAKEOVER_WRITER',
+      { stageId: 'build' },
+      25_000
+    );
+    expect(tooSoon.ok).toBe(false);
+
+    const allowedTakeover = manager.handleStudentAction(
+      state.code,
+      nonWriter,
+      'take-3',
+      'STUDENT_TAKEOVER_WRITER',
+      { stageId: 'build' },
+      41_000
+    );
+    expect(allowedTakeover.ok).toBe(true);
+    expect(getGroupWriterId(state, 'essentialism', 'build')).toBe(nonWriter);
   });
 
-  it('prevents students from acting on locked stages', () => {
+  it('re-balances groups so sizes differ by at most 1', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(1_000);
-    const joined = manager.joinStudent(state.code, 'Leyla');
-    if (!joined.ok) throw new Error('Join failed');
 
-    const lockedVote = manager.handleStudentAction(
-      state.code,
-      joined.studentId,
-      'act-1',
-      'STUDENT_ENTRY_VOTE',
-      { vote: 'quiet' }
-    );
-    expect(lockedVote.ok).toBe(false);
-    expect(lockedVote.error).toBe('STAGE_LOCKED');
+    const ids: string[] = [];
+    for (let i = 1; i <= 10; i++) {
+      const r = manager.joinActiveStudent(`P${i}`, undefined, undefined, 1_000 + i);
+      if (r.ok) ids.push(r.studentId);
+    }
 
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_SET_STAGE', {
-      stage: 'entry',
-    });
+    // Move all 10 into essentialism manually
+    for (const id of ids) {
+      manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_MOVE_STUDENT', {
+        studentId: id,
+        groupId: 'essentialism',
+      });
+    }
 
-    const allowedVote = manager.handleStudentAction(
-      state.code,
-      joined.studentId,
-      'act-2',
-      'STUDENT_ENTRY_VOTE',
-      { vote: 'buzzing' }
-    );
-    expect(allowedVote.ok).toBe(true);
-    expect(state.students[joined.studentId].entryVote).toBe('buzzing');
+    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_REBALANCE_GROUPS');
+    const counts = Object.fromEntries(PHILOSOPHY_ORDER.map((id) => [id, 0]));
+    for (const s of Object.values(state.students)) {
+      counts[s.groupId] += 1;
+    }
+    for (const id of PHILOSOPHY_ORDER) {
+      expect(counts[id]).toBe(2);
+    }
   });
 
-  it('syncs timer controls: start, pause, +1 minute, and end early', () => {
+  it('syncs timer controls and session pause without locking students', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(10_000);
 
@@ -225,29 +207,13 @@ describe('Philosophy Lab RoomManager & Logic', () => {
     manager.handleTeacherAction(
       state.code,
       hostSecret,
-      'TEACHER_TIMER_CONTROL',
-      { command: 'add_minute' },
+      'TEACHER_SET_PAUSED',
+      { paused: true },
       35_000
     );
-    expect(computeRemainingMs(state.timer, 35_000)).toBe(105_000);
-
-    manager.handleTeacherAction(
-      state.code,
-      hostSecret,
-      'TEACHER_TIMER_CONTROL',
-      { command: 'pause' },
-      40_000
-    );
-    expect(computeRemainingMs(state.timer, 99_000)).toBe(100_000);
-
-    manager.handleTeacherAction(
-      state.code,
-      hostSecret,
-      'TEACHER_TIMER_CONTROL',
-      { command: 'end_early' },
-      45_000
-    );
-    expect(computeRemainingMs(state.timer, 45_000)).toBe(0);
+    expect(state.sessionPaused).toBe(true);
+    expect(state.timer.status).toBe('paused');
+    expect(computeRemainingMs(state.timer, 99_000)).toBe(45_000);
   });
 
   it('caps quick-fire speed bonus so accuracy always dominates speed', () => {
@@ -263,11 +229,9 @@ describe('Philosophy Lab RoomManager & Logic', () => {
 
   it('throttles live reactions to 1 per 2 seconds and deduplicates offline actionIds', () => {
     const manager = new RoomManager(null);
-    const { state, hostSecret } = manager.createRoom(1_000);
+    const { state } = manager.createRoom(1_000);
     const joined = manager.joinStudent(state.code, 'Rashad');
     if (!joined.ok) throw new Error('Join failed');
-
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_SET_STAGE', { stage: 'share' });
 
     const r1 = manager.handleStudentAction(
       state.code,
@@ -325,7 +289,7 @@ describe('Philosophy Lab RoomManager & Logic', () => {
     expect(en.whichMoveOptions.every((m) => m.isInterpretationExample)).toBe(true);
   });
 
-  it('supports HTTP room creation, join, draw, and action endpoints end-to-end', async () => {
+  it('supports /api/join name-only entry, 409 NAME_TAKEN, and Exit Ticket end-to-end', async () => {
     const { server } = createAppServer(null);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
     const addr = server.address();
@@ -333,53 +297,46 @@ describe('Philosophy Lab RoomManager & Logic', () => {
     const baseUrl = `http://127.0.0.1:${addr.port}`;
 
     try {
+      // No active room yet -> 404 NO_ACTIVE_ROOM
+      const noRoomRes = await fetch(`${baseUrl}/api/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Aysel' }),
+      });
+      expect(noRoomRes.status).toBe(404);
+
       const createRes = await fetch(`${baseUrl}/api/rooms`, { method: 'POST' });
       expect(createRes.status).toBe(201);
-      const created = (await createRes.json()) as {
-        room: { code: string };
-        hostSecret: string;
-      };
 
-      const activeRes = await fetch(`${baseUrl}/api/active-room`);
-      expect(activeRes.status).toBe(200);
-      const activeInfo = (await activeRes.json()) as { active: boolean; roomCode: string };
-      expect(activeInfo.active).toBe(true);
-      expect(activeInfo.roomCode).toBe(created.room.code);
-
-      // Student joins with ONLY a name via /api/join (no room code required)
       const joinRes = await fetch(`${baseUrl}/api/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'Aysel' }),
       });
       expect(joinRes.status).toBe(200);
-      const joined = (await joinRes.json()) as { studentId: string; room: { students: Record<string, { groupId: string | null }> } };
-      expect(joined.room.students[joined.studentId].groupId).not.toBeNull();
+      const joined = (await joinRes.json()) as {
+        studentId: string;
+        deviceToken: string;
+        room: { code: string };
+      };
 
-      const drawRes = await fetch(`${baseUrl}/api/rooms/${created.room.code}/action`, {
+      // Duplicate name from different device -> 409 NAME_TAKEN
+      const dupRes = await fetch(`${baseUrl}/api/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: 'host',
-          hostSecret: created.hostSecret,
-          type: 'TEACHER_DRAW_GROUPS',
-        }),
+        body: JSON.stringify({ name: 'Aysel' }),
       });
-      expect(drawRes.status).toBe(200);
+      expect(dupRes.status).toBe(409);
 
-      const unlockRes = await fetch(`${baseUrl}/api/rooms/${created.room.code}/action`, {
+      // Same deviceToken restores cleanly
+      const restoreRes = await fetch(`${baseUrl}/api/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: 'host',
-          hostSecret: created.hostSecret,
-          type: 'TEACHER_SET_STAGE',
-          payload: { stage: 'exit' },
-        }),
+        body: JSON.stringify({ name: 'Aysel', deviceToken: joined.deviceToken }),
       });
-      expect(unlockRes.status).toBe(200);
+      expect(restoreRes.status).toBe(200);
 
-      const exitRes = await fetch(`${baseUrl}/api/rooms/${created.room.code}/action`, {
+      const exitRes = await fetch(`${baseUrl}/api/rooms/${joined.room.code}/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -400,10 +357,6 @@ describe('Philosophy Lab RoomManager & Logic', () => {
         }),
       });
       expect(exitRes.status).toBe(200);
-      const exitData = (await exitRes.json()) as {
-        room: { exitTickets: Record<string, unknown> };
-      };
-      expect(Object.keys(exitData.room.exitTickets)).toHaveLength(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

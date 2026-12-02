@@ -66,10 +66,15 @@ export function createAppServer(persistPath?: string | null) {
   });
 
   app.post('/api/join', (req, res) => {
-    const { name, studentId } = req.body as { name?: string; studentId?: string };
-    const result = roomManager.joinActiveStudent(name ?? '', studentId);
+    const { name, studentId, deviceToken } = req.body as {
+      name?: string;
+      studentId?: string;
+      deviceToken?: string;
+    };
+    const result = roomManager.joinActiveStudent(name ?? '', studentId, deviceToken);
     if (!result.ok) {
-      const status = result.error === 'NO_ACTIVE_ROOM' ? 404 : 400;
+      const status =
+        result.error === 'NO_ACTIVE_ROOM' ? 404 : result.error === 'NAME_TAKEN' ? 409 : 400;
       res.status(status).json({ error: result.error });
       return;
     }
@@ -77,6 +82,8 @@ export function createAppServer(persistPath?: string | null) {
     res.json({
       room: sanitizeRoomForStudent(result.state, result.studentId),
       studentId: result.studentId,
+      deviceToken: result.deviceToken,
+      restored: result.restored,
       serverNow: Date.now(),
     });
   });
@@ -105,16 +112,24 @@ export function createAppServer(persistPath?: string | null) {
   });
 
   app.post('/api/rooms/:code/join', (req, res) => {
-    const { name, studentId } = req.body as { name?: string; studentId?: string };
-    const result = roomManager.joinStudent(req.params.code, name ?? '', studentId);
+    const { name, studentId, deviceToken } = req.body as {
+      name?: string;
+      studentId?: string;
+      deviceToken?: string;
+    };
+    const result = roomManager.joinStudent(req.params.code, name ?? '', studentId, deviceToken);
     if (!result.ok) {
-      res.status(result.error === 'ROOM_NOT_FOUND' ? 404 : 400).json({ error: result.error });
+      const status =
+        result.error === 'ROOM_NOT_FOUND' ? 404 : result.error === 'NAME_TAKEN' ? 409 : 400;
+      res.status(status).json({ error: result.error });
       return;
     }
     broadcastRoom(result.state.code);
     res.json({
       room: sanitizeRoomForStudent(result.state, result.studentId),
       studentId: result.studentId,
+      deviceToken: result.deviceToken,
+      restored: result.restored,
       serverNow: Date.now(),
     });
   });

@@ -6,18 +6,17 @@ import {
   Send,
   ThumbsDown,
   ThumbsUp,
-  Users,
+  UserCheck,
 } from 'lucide-react';
 import {
   PHILOSOPHY_THEMES,
-  getGroupMembers,
+  WRITER_TAKEOVER_MS,
+  canTakeOverWriter,
   getGroupWriterId,
-  isGroupReady,
 } from '../../shared/logic';
 import type {
   GroupIdea,
   GroupProposal,
-  PhilosophyId,
   RoomState,
   RuleTag,
   Student,
@@ -29,35 +28,49 @@ interface GroupCollaborationPanelProps {
   room: RoomState;
   me: Student;
   stageId: 'decide' | 'build';
+  clockOffsetMs: number;
   onSaveIdea: (text: string, shared: boolean) => void;
   onSubmitProposal: (kind: GroupProposal['kind'], text: string, tag?: RuleTag) => void;
   onVoteItem: (targetType: 'idea' | 'proposal', targetId: string, vote: 'up' | 'down') => void;
+  onTakeOverWriter: () => void;
   onMergeIdea?: (idea: GroupIdea) => void;
   onAcceptProposal?: (proposal: GroupProposal) => void;
-  onConfirmArrived?: () => void;
 }
 
 export function GroupCollaborationPanel({
   room,
   me,
   stageId,
+  clockOffsetMs,
   onSaveIdea,
   onSubmitProposal,
   onVoteItem,
+  onTakeOverWriter,
   onMergeIdea,
   onAcceptProposal,
-  onConfirmArrived,
 }: GroupCollaborationPanelProps) {
   const t = getTranslations();
-  const groupId = me.groupId as PhilosophyId;
+  const groupId = me.groupId;
   const theme = PHILOSOPHY_THEMES[groupId];
 
-  const writerId = getGroupWriterId(room.students, groupId, stageId);
+  const writerId = getGroupWriterId(room, groupId, stageId);
   const writerStudent = writerId ? room.students[writerId] : undefined;
   const isWriter = writerId === me.id;
-  const groupReady = isGroupReady(room.students, groupId);
-  const members = getGroupMembers(room.students, groupId);
-  const missingMembers = members.filter((m) => !m.arrivedInGroup);
+
+  const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
+  useEffect(() => {
+    if (!writerStudent || writerStudent.connected) return;
+    const id = window.setInterval(() => {
+      setNowMs(Date.now() + clockOffsetMs);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [writerStudent, clockOffsetMs]);
+
+  const takeoverReady = canTakeOverWriter(room, groupId, stageId, nowMs);
+  const offlineSecLeft =
+    writerStudent && !writerStudent.connected && writerStudent.disconnectedAt !== null
+      ? Math.max(0, Math.ceil((WRITER_TAKEOVER_MS - (nowMs - writerStudent.disconnectedAt)) / 1000))
+      : null;
 
   const myIdeaKey = `${stageId}:${me.id}`;
   const myIdea = room.ideas[myIdeaKey];
@@ -85,7 +98,7 @@ export function GroupCollaborationPanel({
 
   return (
     <div className="space-y-4">
-      {/* Rotating Writer Banner */}
+      {/* Rotating Writer Banner + 30s Offline Takeover */}
       <div
         className="rounded-3xl border-2 bg-white p-4 shadow-sm dark:bg-slate-900"
         style={{ borderColor: isWriter ? theme.hex : undefined }}
@@ -99,40 +112,39 @@ export function GroupCollaborationPanel({
             {t.groupWork.writerBadge}: {writerStudent?.name ?? '—'}
           </span>
           <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-            Rotates every stage
+            Rotates per step
           </span>
         </div>
+
         <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-100">
           {isWriter
             ? t.groupWork.youAreWriter
             : `${writerStudent?.name ?? 'Your teammate'} ${t.groupWork.otherIsWriterSuffix}`}
         </p>
-      </div>
 
-      {/* Group Readiness Gate */}
-      {!groupReady && (
-        <div className="rounded-3xl border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-800 dark:bg-amber-950/40">
-          <div className="flex items-center gap-2 font-black text-amber-900 dark:text-amber-200">
-            <Users className="h-4 w-4 shrink-0" />
-            {t.groupWork.notReadyWarning}
+        {!isWriter && writerStudent && !writerStudent.connected && (
+          <div className="mt-3">
+            {takeoverReady ? (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic([20, 30]);
+                  onTakeOverWriter();
+                }}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-amber-600 px-4 text-xs font-black text-white shadow-sm hover:bg-amber-500 active:scale-[0.98]"
+              >
+                <UserCheck className="h-4 w-4" />
+                {t.groupWork.takeOverWriterButton}
+              </button>
+            ) : (
+              <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                {t.groupWork.writerOfflineWaiting}
+                {offlineSecLeft !== null ? ` (${offlineSecLeft}s)` : ''}
+              </p>
+            )}
           </div>
-          <p className="mt-1 text-xs font-bold text-amber-800 dark:text-amber-300">
-            Still waiting on: {missingMembers.map((m) => m.name).join(', ')}
-          </p>
-          {!me.arrivedInGroup && onConfirmArrived && (
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(20);
-                onConfirmArrived();
-              }}
-              className="mt-2.5 min-h-[48px] w-full rounded-2xl bg-amber-600 px-4 text-sm font-black text-white shadow-sm"
-            >
-              {t.moveStage.imHereButton}
-            </button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Step 1: Private "My Idea" */}
       <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
@@ -173,7 +185,7 @@ export function GroupCollaborationPanel({
             triggerHaptic(20);
             onSaveIdea(ideaDraft, true);
           }}
-          className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-black text-white shadow-sm disabled:opacity-40 active:scale-98"
+          className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-black text-white shadow-sm disabled:opacity-40 active:scale-[0.98]"
           style={{ backgroundColor: theme.hex }}
         >
           <Send className="h-4 w-4" />
@@ -241,7 +253,7 @@ export function GroupCollaborationPanel({
                   <p className="mt-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100">
                     {idea.text}
                   </p>
-                  {isWriter && groupReady && onMergeIdea && (
+                  {isWriter && onMergeIdea && (
                     <button
                       type="button"
                       onClick={() => {
@@ -408,7 +420,7 @@ export function GroupCollaborationPanel({
                   <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">
                     {prop.text}
                   </p>
-                  {isWriter && groupReady && !prop.accepted && onAcceptProposal && (
+                  {isWriter && !prop.accepted && onAcceptProposal && (
                     <button
                       type="button"
                       onClick={() => {

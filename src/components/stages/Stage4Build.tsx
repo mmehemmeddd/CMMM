@@ -26,11 +26,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import {
-  PHILOSOPHY_THEMES,
-  getGroupWriterId,
-  isGroupReady,
-} from '../../../shared/logic';
+import { PHILOSOPHY_THEMES, getGroupWriterId } from '../../../shared/logic';
 import type {
   GroupIdea,
   GroupProposal,
@@ -47,6 +43,7 @@ import { InterpretationBadge } from '../InterpretationBadge';
 interface Stage4BuildProps {
   room: RoomState;
   me: Student;
+  clockOffsetMs: number;
   onUpdateBuild: (patch: {
     rules?: RuleItem[];
     risk?: string;
@@ -56,7 +53,7 @@ interface Stage4BuildProps {
   onSaveIdea: (text: string, shared: boolean) => void;
   onSubmitProposal: (kind: GroupProposal['kind'], text: string, tag?: RuleTag) => void;
   onVoteItem: (targetType: 'idea' | 'proposal', targetId: string, vote: 'up' | 'down') => void;
-  onConfirmArrived: () => void;
+  onTakeOverWriter: () => void;
 }
 
 const TAG_OPTIONS: RuleTag[] = ['teacher_sets', 'we_set_together', 'students_decide'];
@@ -166,7 +163,6 @@ function SortableRuleRow({
         )}
       </div>
 
-      {/* Tag Selector */}
       <div className="mt-3 grid grid-cols-3 gap-1.5">
         {TAG_OPTIONS.map((tag) => {
           const active = rule.tag === tag;
@@ -197,22 +193,21 @@ function SortableRuleRow({
 export function Stage4Build({
   room,
   me,
+  clockOffsetMs,
   onUpdateBuild,
   onSaveIdea,
   onSubmitProposal,
   onVoteItem,
-  onConfirmArrived,
+  onTakeOverWriter,
 }: Stage4BuildProps) {
   const t = getTranslations();
-  const groupId = me.groupId ?? 'essentialism';
+  const groupId = me.groupId;
   const group = room.groups[groupId];
   const theme = PHILOSOPHY_THEMES[groupId];
   const phil = t.philosophies[groupId];
 
-  const writerId = getGroupWriterId(room.students, groupId, 'build');
+  const writerId = getGroupWriterId(room, groupId, 'build');
   const isWriter = writerId === me.id;
-  const groupReady = isGroupReady(room.students, groupId);
-  const canEditShared = isWriter && groupReady;
 
   const [rules, setRules] = useState<RuleItem[]>(group.rules);
   const [customRuleText, setCustomRuleText] = useState('');
@@ -234,7 +229,7 @@ export function Stage4Build({
   );
 
   const commitRules = (next: RuleItem[], acceptProposalId?: string) => {
-    if (!canEditShared) return;
+    if (!isWriter) return;
     const capped = next.slice(0, 3);
     setRules(capped);
     onUpdateBuild({ rules: capped, acceptProposalId });
@@ -245,7 +240,7 @@ export function Stage4Build({
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
-    if (!canEditShared) return;
+    if (!isWriter) return;
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const oldIndex = rules.findIndex((r) => r.id === active.id);
@@ -269,7 +264,7 @@ export function Stage4Build({
     authorName = me.name,
     acceptProposalId?: string
   ) => {
-    if (!canEditShared) return;
+    if (!isWriter) return;
     const clean = text.trim();
     if (!clean || rules.length >= 3) return;
     triggerHaptic(20);
@@ -315,20 +310,19 @@ export function Stage4Build({
 
   return (
     <div className="space-y-5">
-      {/* Section 5b: Private Idea -> Group Idea Board -> Proposals & Votes */}
       <GroupCollaborationPanel
         room={room}
         me={me}
         stageId="build"
+        clockOffsetMs={clockOffsetMs}
         onSaveIdea={onSaveIdea}
         onSubmitProposal={onSubmitProposal}
         onVoteItem={onVoteItem}
+        onTakeOverWriter={onTakeOverWriter}
         onMergeIdea={handleMergeIdea}
         onAcceptProposal={handleAcceptProposal}
-        onConfirmArrived={onConfirmArrived}
       />
 
-      {/* Shared Rule Builder (Writer-controlled) */}
       <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -340,7 +334,7 @@ export function Stage4Build({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {!canEditShared && (
+            {!isWriter && (
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 <Lock className="h-3 w-3" />
                 Writer-only
@@ -355,9 +349,8 @@ export function Stage4Build({
           </div>
         </div>
 
-        {/* Sortable Selected Rules */}
         <div className="mt-4 space-y-2.5">
-          {rules.length > 0 && canEditShared && (
+          {rules.length > 0 && isWriter && (
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
               {t.buildStage.dragHint}
             </p>
@@ -376,7 +369,7 @@ export function Stage4Build({
                     index={idx}
                     total={rules.length}
                     accentHex={theme.hex}
-                    canEdit={canEditShared}
+                    canEdit={isWriter}
                     onChangeTag={(tag) =>
                       commitRules(rules.map((r) => (r.id === rule.id ? { ...r, tag } : r)))
                     }
@@ -399,8 +392,7 @@ export function Stage4Build({
           )}
         </div>
 
-        {/* Add Custom Rule (Writer only) */}
-        {canEditShared && rules.length < 3 && (
+        {isWriter && rules.length < 3 && (
           <form
             className="mt-4 flex flex-col gap-2 sm:flex-row"
             onSubmit={(e) => {
@@ -429,8 +421,7 @@ export function Stage4Build({
           </form>
         )}
 
-        {/* Suggested Rules (Writer only) */}
-        {canEditShared && rules.length < 3 && (
+        {isWriter && rules.length < 3 && (
           <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 dark:border-slate-800">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -459,7 +450,6 @@ export function Stage4Build({
         )}
       </div>
 
-      {/* Name 1 Risk */}
       <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm dark:border-amber-900/50 dark:bg-amber-950/20">
         <div className="flex items-center justify-between gap-2 text-amber-900 dark:text-amber-200">
           <div className="flex items-center gap-2">
@@ -477,16 +467,16 @@ export function Stage4Build({
         </p>
         <textarea
           rows={3}
-          disabled={!canEditShared}
+          disabled={!isWriter}
           value={riskDraft}
           onChange={(e) => setRiskDraft(e.target.value)}
           onBlur={() => {
-            if (canEditShared) onUpdateBuild({ risk: riskDraft });
+            if (isWriter) onUpdateBuild({ risk: riskDraft });
           }}
           placeholder={t.buildStage.riskPlaceholder}
           className="mt-3 w-full rounded-2xl border border-amber-300 bg-white p-3.5 text-sm font-medium text-slate-900 focus:border-amber-500 focus:outline-none disabled:bg-amber-50/50 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
         />
-        {canEditShared && (
+        {isWriter && (
           <button
             type="button"
             onClick={() => {

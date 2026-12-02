@@ -16,16 +16,7 @@ export const PHILOSOPHY_ORDER: PhilosophyId[] = [
   'constructivism',
 ];
 
-export const STAGE_ORDER: StageId[] = [
-  'lobby',
-  'move',
-  'entry',
-  'read',
-  'decide',
-  'build',
-  'share',
-  'exit',
-];
+export const STAGE_ORDER: StageId[] = ['read', 'decide', 'build', 'share', 'exit'];
 
 export interface PhilosophyTheme {
   id: PhilosophyId;
@@ -33,11 +24,6 @@ export interface PhilosophyTheme {
   hex: string;
   hexLight: string;
   hexDark: string;
-  badgeBg: string;
-  badgeText: string;
-  ringClass: string;
-  bgClass: string;
-  borderClass: string;
   model: ManagementModelId;
 }
 
@@ -48,11 +34,6 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
     hex: '#2563EB',
     hexLight: '#DBEAFE',
     hexDark: '#1E3A8A',
-    badgeBg: 'bg-blue-500/15',
-    badgeText: 'text-blue-600 dark:text-blue-300',
-    ringClass: 'ring-blue-500',
-    bgClass: 'bg-blue-600',
-    borderClass: 'border-blue-500',
     model: 'interventionist',
   },
   progressivism: {
@@ -61,11 +42,6 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
     hex: '#059669',
     hexLight: '#D1FAE5',
     hexDark: '#064E3B',
-    badgeBg: 'bg-emerald-500/15',
-    badgeText: 'text-emerald-700 dark:text-emerald-300',
-    ringClass: 'ring-emerald-500',
-    bgClass: 'bg-emerald-600',
-    borderClass: 'border-emerald-500',
     model: 'interactionalist',
   },
   reconstructionism: {
@@ -74,11 +50,6 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
     hex: '#D97706',
     hexLight: '#FEF3C7',
     hexDark: '#78350F',
-    badgeBg: 'bg-amber-500/15',
-    badgeText: 'text-amber-700 dark:text-amber-300',
-    ringClass: 'ring-amber-500',
-    bgClass: 'bg-amber-600',
-    borderClass: 'border-amber-500',
     model: 'interactionalist',
   },
   existentialism: {
@@ -87,11 +58,6 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
     hex: '#E11D48',
     hexLight: '#FFE4E6',
     hexDark: '#881337',
-    badgeBg: 'bg-rose-500/15',
-    badgeText: 'text-rose-700 dark:text-rose-300',
-    ringClass: 'ring-rose-500',
-    bgClass: 'bg-rose-600',
-    borderClass: 'border-rose-500',
     model: 'non_interventionist',
   },
   constructivism: {
@@ -100,23 +66,15 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
     hex: '#7C3AED',
     hexLight: '#EDE9FE',
     hexDark: '#4C1D95',
-    badgeBg: 'bg-violet-500/15',
-    badgeText: 'text-violet-700 dark:text-violet-300',
-    ringClass: 'ring-violet-500',
-    bgClass: 'bg-violet-600',
-    borderClass: 'border-violet-500',
     model: 'interactionalist',
   },
 };
 
 export const STAGE_DEFAULT_DURATION_MS: Record<StageId, number> = {
-  lobby: 120_000,
-  move: 90_000, // 90-second Move to your group countdown
-  entry: 90_000,
   read: 240_000,
   decide: 240_000,
   build: 300_000,
-  share: 60_000, // 1 minute per presenting group
+  share: 60_000,
   exit: 180_000,
 };
 
@@ -124,6 +82,7 @@ export const QUICK_FIRE_DURATION_MS = 10_000;
 export const QUICK_FIRE_BASE_POINTS = 100;
 export const QUICK_FIRE_MAX_SPEED_BONUS = 25;
 export const REACTION_COOLDOWN_MS = 2_000;
+export const WRITER_TAKEOVER_MS = 30_000;
 export const DEFAULT_EXPECTED_STUDENTS = 25;
 
 export function getStageIndex(stage: StageId): number {
@@ -143,37 +102,75 @@ export function getGroupMembers(
     .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
 }
 
-export function isGroupReady(
-  students: Record<string, Student>,
-  groupId: PhilosophyId
-): boolean {
-  const members = getGroupMembers(students, groupId);
-  return members.length > 0 && members.every((m) => m.arrivedInGroup);
-}
-
-export function countReadyGroups(students: Record<string, Student>): number {
-  return PHILOSOPHY_ORDER.filter((id) => isGroupReady(students, id)).length;
-}
-
 /**
- * Deterministic rotating Writer per stage: rotates through ordered group members.
+ * Deterministic rotating Writer per step, respecting any offline takeover override.
  */
 export function getGroupWriterId(
-  students: Record<string, Student>,
+  room: RoomState,
   groupId: PhilosophyId,
-  stage: StageId
+  stageId: 'decide' | 'build'
 ): string | null {
-  const members = getGroupMembers(students, groupId);
+  const members = getGroupMembers(room.students, groupId);
   if (members.length === 0) return null;
-  const idx = Math.max(0, getStageIndex(stage));
+
+  const overrideId = room.groups[groupId]?.writerOverrides?.[stageId];
+  if (overrideId && members.some((m) => m.id === overrideId)) {
+    return overrideId;
+  }
+
+  const idx = Math.max(0, getStageIndex(stageId));
   return members[idx % members.length].id;
 }
 
-/**
- * Computes points for a Quick-Fire answer.
- * Accuracy provides 100 base points; speed adds at most 25 bonus points
- * so speed acts as a tie-breaker and cannot dominate accuracy.
- */
+export function canTakeOverWriter(
+  room: RoomState,
+  groupId: PhilosophyId,
+  stageId: 'decide' | 'build',
+  nowMs: number = Date.now()
+): boolean {
+  const writerId = getGroupWriterId(room, groupId, stageId);
+  if (!writerId) return false;
+  const writer = room.students[writerId];
+  if (!writer || writer.connected) return false;
+  if (writer.disconnectedAt === null) return false;
+  return nowMs - writer.disconnectedAt >= WRITER_TAKEOVER_MS;
+}
+
+export interface GroupProgressSummary {
+  readDone: boolean;
+  decideDone: boolean;
+  buildDone: boolean;
+  shareDone: boolean;
+  exitDone: boolean;
+  completedSteps: number;
+  totalSteps: number;
+  percent: number;
+}
+
+export function getGroupProgress(room: RoomState, groupId: PhilosophyId): GroupProgressSummary {
+  const members = getGroupMembers(room.students, groupId);
+  const group = room.groups[groupId];
+
+  const readDone = members.some((m) => m.cardsFlippedCount >= 3);
+  const decideDone = Boolean(group?.scenarioResponse.trim());
+  const buildDone = (group?.rules.length ?? 0) >= 3 && Boolean(group?.risk.trim());
+  const shareDone = Object.values(room.ratings).some((r) => r.fromGroupId === groupId);
+  const exitDone = members.length > 0 && members.some((m) => m.exitTicketSubmitted);
+
+  const flags = [readDone, decideDone, buildDone, shareDone, exitDone];
+  const completedSteps = flags.filter(Boolean).length;
+  return {
+    readDone,
+    decideDone,
+    buildDone,
+    shareDone,
+    exitDone,
+    completedSteps,
+    totalSteps: 5,
+    percent: Math.round((completedSteps / 5) * 100),
+  };
+}
+
 export function calculateQuickFirePoints(
   correct: boolean,
   elapsedMs: number,
@@ -187,8 +184,7 @@ export function calculateQuickFirePoints(
 }
 
 /**
- * Assigns a joining student randomly among whichever of the 5 groups
- * currently have the fewest members (keeps all 5 groups balanced).
+ * Always picks the smallest group; if several are tied, chooses one randomly.
  */
 export function pickBalancedGroup(
   students: Record<string, Student>,
@@ -203,9 +199,7 @@ export function pickBalancedGroup(
   };
 
   for (const s of Object.values(students)) {
-    if (s.groupId) {
-      counts[s.groupId] = (counts[s.groupId] ?? 0) + 1;
-    }
+    counts[s.groupId] = (counts[s.groupId] ?? 0) + 1;
   }
 
   let minCount = Infinity;
@@ -223,24 +217,55 @@ export function pickBalancedGroup(
 }
 
 /**
- * Fisher-Yates shuffle + round-robin distribution across the 5 groups.
- * Ensures group sizes differ by at most 1 (25 students -> 5 per group).
+ * Re-balances existing students across all 5 groups with minimal moves
+ * so group sizes differ by at most 1.
  */
-export function assignRandomBalancedGroups(
+export function rebalanceGroups(
   students: Record<string, Student>,
   randomIntFn: (maxExclusive: number) => number = (max) => Math.floor(Math.random() * max)
 ): void {
-  const list = Object.values(students);
-  for (let i = list.length - 1; i > 0; i--) {
+  const all = Object.values(students);
+  if (all.length === 0) return;
+
+  const baseSize = Math.floor(all.length / PHILOSOPHY_ORDER.length);
+  const remainder = all.length % PHILOSOPHY_ORDER.length;
+
+  const targetSizes: Record<PhilosophyId, number> = {} as Record<PhilosophyId, number>;
+  const shuffledOrder = [...PHILOSOPHY_ORDER];
+  for (let i = shuffledOrder.length - 1; i > 0; i--) {
     const j = randomIntFn(i + 1);
-    const tmp = list[i];
-    list[i] = list[j];
-    list[j] = tmp;
+    [shuffledOrder[i], shuffledOrder[j]] = [shuffledOrder[j], shuffledOrder[i]];
+  }
+  shuffledOrder.forEach((id, idx) => {
+    targetSizes[id] = baseSize + (idx < remainder ? 1 : 0);
+  });
+
+  const byGroup: Record<PhilosophyId, Student[]> = {
+    essentialism: [],
+    progressivism: [],
+    reconstructionism: [],
+    existentialism: [],
+    constructivism: [],
+  };
+  for (const s of all) {
+    byGroup[s.groupId].push(s);
   }
 
-  for (let i = 0; i < list.length; i++) {
-    list[i].groupId = PHILOSOPHY_ORDER[i % PHILOSOPHY_ORDER.length];
-    list[i].arrivedInGroup = false;
+  const surplus: Student[] = [];
+  for (const id of PHILOSOPHY_ORDER) {
+    while (byGroup[id].length > targetSizes[id]) {
+      const idx = randomIntFn(byGroup[id].length);
+      const [moved] = byGroup[id].splice(idx, 1);
+      surplus.push(moved);
+    }
+  }
+
+  for (const id of PHILOSOPHY_ORDER) {
+    while (byGroup[id].length < targetSizes[id] && surplus.length > 0) {
+      const student = surplus.pop()!;
+      student.groupId = id;
+      byGroup[id].push(student);
+    }
   }
 }
 
@@ -272,6 +297,7 @@ export function createInitialRoomState(
   for (const id of PHILOSOPHY_ORDER) {
     groups[id] = {
       groupId: id,
+      writerOverrides: {},
       scenarioMoveId: null,
       scenarioResponse: '',
       scenarioAuthors: [],
@@ -286,15 +312,12 @@ export function createInitialRoomState(
     code,
     createdAt: nowMs,
     expectedStudents,
-    stage: 'lobby',
-    unlockedStage: 'lobby',
-    groupsDrawn: false,
-    redrawCount: 0,
-    revealTriggeredAt: null,
+    stage: 'read',
+    sessionPaused: false,
     timer: {
       status: 'idle',
-      durationMs: STAGE_DEFAULT_DURATION_MS.lobby,
-      remainingMsAtPause: STAGE_DEFAULT_DURATION_MS.lobby,
+      durationMs: STAGE_DEFAULT_DURATION_MS.read,
+      remainingMsAtPause: STAGE_DEFAULT_DURATION_MS.read,
       endsAtServerMs: null,
     },
     students: {},

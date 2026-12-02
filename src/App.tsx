@@ -13,6 +13,7 @@ interface StoredSession {
   roomCode: string;
   hostSecret?: string;
   studentId?: string;
+  deviceToken?: string;
   name?: string;
 }
 
@@ -22,6 +23,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const SESSION_KEY = 'philab_session_v1';
+const TOKENS_KEY = 'philab_device_tokens_v1';
 const THEME_KEY = 'philab_theme_v1';
 
 function loadSession(): StoredSession | null {
@@ -45,9 +47,45 @@ function saveSession(session: StoredSession | null): void {
   }
 }
 
+function loadDeviceToken(roomCode: string, name: string): { studentId?: string; deviceToken?: string } {
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY);
+    if (!raw) return {};
+    const map = JSON.parse(raw) as Record<string, { studentId: string; deviceToken: string }>;
+    return map[`${roomCode.toUpperCase()}:${name.trim().toLowerCase()}`] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDeviceToken(roomCode: string, name: string, studentId: string, deviceToken: string): void {
+  try {
+    const raw = localStorage.getItem(TOKENS_KEY);
+    const map = raw
+      ? (JSON.parse(raw) as Record<string, { studentId: string; deviceToken: string }>)
+      : {};
+    map[`${roomCode.toUpperCase()}:${name.trim().toLowerCase()}`] = { studentId, deviceToken };
+    localStorage.setItem(TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function extractJoinCodeFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const pathMatch = window.location.pathname.match(/^\/join\/([A-Za-z]{4})\/?$/);
+  if (pathMatch) {
+    return pathMatch[1].toUpperCase();
+  }
+  const params = new URLSearchParams(window.location.search);
+  return (params.get('join') ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+}
+
 function ActiveSessionView({
   session,
   initialRoom,
+  showInitialReveal,
+  onClearInitialReveal,
   isDark,
   onToggleDark,
   canInstall,
@@ -57,6 +95,8 @@ function ActiveSessionView({
 }: {
   session: StoredSession;
   initialRoom: RoomState | null;
+  showInitialReveal: boolean;
+  onClearInitialReveal: () => void;
   isDark: boolean;
   onToggleDark: () => void;
   canInstall: boolean;
@@ -149,6 +189,8 @@ function ActiveSessionView({
           studentId={session.studentId ?? ''}
           clockOffsetMs={clockOffsetMs}
           reactions={reactions}
+          showInitialReveal={showInitialReveal}
+          onClearInitialReveal={onClearInitialReveal}
           onAction={sendAction}
         />
       )}
@@ -204,12 +246,7 @@ export function App() {
     setInstallEvent(null);
   };
 
-  // Optional ?join=XXXX parameter from QR link
-  const initialJoinCode = (() => {
-    if (typeof window === 'undefined') return '';
-    const params = new URLSearchParams(window.location.search);
-    return (params.get('join') ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
-  })();
+  const [initialJoinCode] = useState<string>(() => extractJoinCodeFromUrl());
 
   const [session, setSession] = useState<StoredSession | null>(() => {
     const saved = loadSession();
@@ -219,6 +256,7 @@ export function App() {
     return saved;
   });
   const [initialRoom, setInitialRoom] = useState<RoomState | null>(null);
+  const [showInitialReveal, setShowInitialReveal] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -268,41 +306,52 @@ export function App() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const prev = loadSession();
+      const targetCode = initialJoinCode || activeInfo?.roomCode || '';
+      const storedToken = targetCode ? loadDeviceToken(targetCode, name) : {};
       const targetEndpoint = initialJoinCode
         ? `/api/rooms/${initialJoinCode}/join`
         : '/api/join';
-      const existingId =
-        prev?.role === 'student' &&
-        (!initialJoinCode || prev.roomCode === initialJoinCode)
-          ? prev.studentId
-          : undefined;
 
       const res = await fetch(targetEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, studentId: existingId }),
+        body: JSON.stringify({
+          name,
+          studentId: storedToken.studentId,
+          deviceToken: storedToken.deviceToken,
+        }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        if (data.error === 'NO_ACTIVE_ROOM') {
-          setErrorMsg(t.landing.errorNoActiveRoom);
+        if (data.error === 'NAME_TAKEN') {
+          setErrorMsg(t.landing.errorNameTaken);
+        } else if (data.error === 'NO_ACTIVE_ROOM') {
+          setErrorMsg(t.landing.noLiveClassRightNow);
         } else {
           setErrorMsg(t.landing.errorRoomNotFound);
         }
         return;
       }
-      const data = (await res.json()) as { room: RoomState; studentId: string };
+
+      const data = (await res.json()) as {
+        room: RoomState;
+        studentId: string;
+        deviceToken: string;
+        restored?: boolean;
+      };
+      saveDeviceToken(data.room.code, name, data.studentId, data.deviceToken);
       const nextSession: StoredSession = {
         role: 'student',
         roomCode: data.room.code,
         studentId: data.studentId,
+        deviceToken: data.deviceToken,
         name,
       };
       saveSession(nextSession);
       setInitialRoom(data.room);
+      setShowInitialReveal(true);
       setSession(nextSession);
-      if (window.location.search) {
+      if (window.location.pathname !== '/' || window.location.search) {
         window.history.replaceState({}, '', '/');
       }
     } catch {
@@ -343,6 +392,8 @@ export function App() {
         key={`${session.role}-${session.roomCode}-${session.studentId ?? 'host'}`}
         session={session}
         initialRoom={initialRoom}
+        showInitialReveal={showInitialReveal}
+        onClearInitialReveal={() => setShowInitialReveal(false)}
         isDark={isDark}
         onToggleDark={() => setIsDark((d) => !d)}
         canInstall={Boolean(installEvent)}
@@ -350,6 +401,7 @@ export function App() {
         onLeave={() => {
           saveSession(null);
           setInitialRoom(null);
+          setShowInitialReveal(false);
           setSession(null);
         }}
         onReplaceSession={(next, nextRoom) => {
@@ -360,6 +412,8 @@ export function App() {
       />
     );
   }
+
+  const hasLiveRoom = Boolean(initialJoinCode || activeInfo?.active);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -402,7 +456,7 @@ export function App() {
         )}
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {/* Student Join Card — Name Only! */}
+          {/* Student Join Card — ONE Field + ONE Button */}
           <form
             onSubmit={handleStudentJoin}
             className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -418,9 +472,9 @@ export function App() {
                 {t.landing.studentCardDesc}
               </p>
 
-              {/* Live classroom status pill */}
+              {/* Live status pill */}
               <div className="mt-3">
-                {activeInfo?.active || initialJoinCode ? (
+                {hasLiveRoom ? (
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {t.landing.liveRoomReady}{' '}
@@ -431,7 +485,7 @@ export function App() {
                 ) : (
                   <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
                     <Clock className="h-3.5 w-3.5" />
-                    {t.landing.waitingRoomOpen}
+                    {t.landing.noLiveClassRightNow}
                   </div>
                 )}
               </div>

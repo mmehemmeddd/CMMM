@@ -4,7 +4,6 @@ import {
   PHILOSOPHY_ORDER,
   PHILOSOPHY_THEMES,
   getGroupWriterId,
-  isGroupReady,
 } from '../../../shared/logic';
 import type {
   GroupIdea,
@@ -36,7 +35,7 @@ interface Stage3DecideProps {
   onSaveIdea: (text: string, shared: boolean) => void;
   onSubmitProposal: (kind: GroupProposal['kind'], text: string, tag?: RuleTag) => void;
   onVoteItem: (targetType: 'idea' | 'proposal', targetId: string, vote: 'up' | 'down') => void;
-  onConfirmArrived: () => void;
+  onTakeOverWriter: () => void;
 }
 
 export function Stage3Decide({
@@ -48,18 +47,16 @@ export function Stage3Decide({
   onSaveIdea,
   onSubmitProposal,
   onVoteItem,
-  onConfirmArrived,
+  onTakeOverWriter,
 }: Stage3DecideProps) {
   const t = getTranslations();
-  const groupId = me.groupId ?? 'essentialism';
+  const groupId = me.groupId;
   const group = room.groups[groupId];
   const theme = PHILOSOPHY_THEMES[groupId];
   const phil = t.philosophies[groupId];
 
-  const writerId = getGroupWriterId(room.students, groupId, 'decide');
+  const writerId = getGroupWriterId(room, groupId, 'decide');
   const isWriter = writerId === me.id;
-  const groupReady = isGroupReady(room.students, groupId);
-  const canEditShared = isWriter && groupReady;
 
   const [draftResponse, setDraftResponse] = useState(group.scenarioResponse);
 
@@ -97,7 +94,6 @@ export function Stage3Decide({
 
   return (
     <div className="space-y-5">
-      {/* Live Quick-Fire pops to top whenever active or just revealed */}
       {(room.quickFire.active || room.quickFire.revealed) && (
         <QuickFireGame
           room={room}
@@ -125,26 +121,27 @@ export function Stage3Decide({
         </p>
       </div>
 
-      {/* Section 5b: Private Idea -> Group Idea Board -> Proposals & Votes */}
+      {/* Private Idea -> Group Idea Board -> Proposals & Votes */}
       <GroupCollaborationPanel
         room={room}
         me={me}
         stageId="decide"
+        clockOffsetMs={clockOffsetMs}
         onSaveIdea={onSaveIdea}
         onSubmitProposal={onSubmitProposal}
         onVoteItem={onVoteItem}
+        onTakeOverWriter={onTakeOverWriter}
         onMergeIdea={handleMergeIdea}
         onAcceptProposal={handleAcceptProposal}
-        onConfirmArrived={onConfirmArrived}
       />
 
-      {/* Shared Group Answer (Editable only by Rotating Writer when Group Ready) */}
+      {/* Shared Group Answer */}
       <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-black text-slate-900 dark:text-white">
             Shared Group Answer
           </h3>
-          {!canEditShared ? (
+          {!isWriter ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <Lock className="h-3.5 w-3.5" />
               Writer-only edit
@@ -162,20 +159,18 @@ export function Stage3Decide({
           </p>
         )}
 
-        {/* Step 1: Who decides? Dial */}
         <div className="mt-4 space-y-2">
           <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {t.decideStage.stanceLabel}
           </label>
           <WhoDecidesDial
             value={defaultStance}
-            disabled={!canEditShared}
+            disabled={!isWriter}
             onChange={(tag) => onUpdateDecide({ whoDecidesStance: tag })}
           />
         </div>
 
-        {/* Step 2: Starter Moves */}
-        {canEditShared && (
+        {isWriter && (
           <div className="mt-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -220,7 +215,6 @@ export function Stage3Decide({
           </div>
         )}
 
-        {/* Step 3: Team's Final Move Text */}
         <div className="mt-4 space-y-1.5">
           <label
             htmlFor="scenario-custom-move"
@@ -231,16 +225,16 @@ export function Stage3Decide({
           <textarea
             id="scenario-custom-move"
             rows={3}
-            disabled={!canEditShared}
+            disabled={!isWriter}
             value={draftResponse}
             onChange={(e) => setDraftResponse(e.target.value)}
             onBlur={() => {
-              if (canEditShared) onUpdateDecide({ scenarioResponse: draftResponse });
+              if (isWriter) onUpdateDecide({ scenarioResponse: draftResponse });
             }}
             placeholder={t.decideStage.customMovePlaceholder}
             className="w-full rounded-2xl border border-slate-300 bg-white p-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:disabled:bg-slate-800/50"
           />
-          {canEditShared && (
+          {isWriter && (
             <button
               type="button"
               onClick={() => {
@@ -256,7 +250,6 @@ export function Stage3Decide({
         </div>
       </div>
 
-      {/* Show Quick-Fire standby card below if not currently active */}
       {!room.quickFire.active && !room.quickFire.revealed && (
         <QuickFireGame
           room={room}

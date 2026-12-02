@@ -3,12 +3,11 @@ import { Download, Star, ThumbsDown, ThumbsUp } from 'lucide-react';
 import {
   PHILOSOPHY_ORDER,
   PHILOSOPHY_THEMES,
-  countReadyGroups,
   getGroupMembers,
   getGroupNumber,
+  getGroupProgress,
   getGroupWriterId,
   getManagementModelForTag,
-  isGroupReady,
 } from '../../shared/logic';
 import type { RoomState } from '../../shared/types';
 import { getTranslations } from '../i18n';
@@ -33,13 +32,10 @@ export function TeacherResultsView({
   const ratings = Object.values(room.ratings);
   const exitTickets = Object.values(room.exitTickets);
 
-  const readyGroups = countReadyGroups(room.students);
-  const entryVoted = students.filter((s) => s.entryVote !== null).length;
   const allCardsDone = students.filter((s) => s.cardsFlippedCount >= 3).length;
 
   return (
     <div className="space-y-5">
-      {/* Header + Export */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div>
           <h2 className="text-xl font-black text-slate-900 dark:text-white">
@@ -69,7 +65,6 @@ export function TeacherResultsView({
         </div>
       </div>
 
-      {/* Sub-Tabs */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {(
           [
@@ -93,14 +88,11 @@ export function TeacherResultsView({
         ))}
       </div>
 
-      {/* TAB 1: During Lesson Live Matrix */}
       {tab === 'during' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               { label: 'Joined', val: `${students.length}/${room.expectedStudents}` },
-              { label: 'Groups Ready', val: `${readyGroups}/5` },
-              { label: 'Entry Votes', val: `${entryVoted}/${students.length}` },
               { label: '3 Cards Read', val: `${allCardsDone}/${students.length}` },
               { label: 'Ideas Written', val: `${ideas.length}` },
               { label: 'Exit Tickets', val: `${exitTickets.length}/${students.length}` },
@@ -124,7 +116,7 @@ export function TeacherResultsView({
               <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Group</th>
-                  <th className="px-3 py-3">Ready</th>
+                  <th className="px-3 py-3">Progress</th>
                   <th className="px-3 py-3">Decide Writer</th>
                   <th className="px-3 py-3">Build Writer</th>
                   <th className="px-3 py-3">Ideas</th>
@@ -136,10 +128,9 @@ export function TeacherResultsView({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {PHILOSOPHY_ORDER.map((id) => {
-                  const members = getGroupMembers(room.students, id);
-                  const ready = isGroupReady(room.students, id);
-                  const decideWriterId = getGroupWriterId(room.students, id, 'decide');
-                  const buildWriterId = getGroupWriterId(room.students, id, 'build');
+                  const prog = getGroupProgress(room, id);
+                  const decideWriterId = getGroupWriterId(room, id, 'decide');
+                  const buildWriterId = getGroupWriterId(room, id, 'build');
                   const groupIdeas = ideas.filter((i) => i.groupId === id);
                   const g = room.groups[id];
                   const gRatings = ratings.filter((r) => r.targetGroupId === id);
@@ -155,16 +146,8 @@ export function TeacherResultsView({
                       <td className="px-4 py-3 font-black" style={{ color: PHILOSOPHY_THEMES[id].hex }}>
                         Group {getGroupNumber(id)} · {t.philosophies[id].shortName}
                       </td>
-                      <td className="px-3 py-3">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
-                            ready
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'
-                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200'
-                          }`}
-                        >
-                          {members.filter((m) => m.arrivedInGroup).length}/{members.length}
-                        </span>
+                      <td className="px-3 py-3 font-mono">
+                        {prog.completedSteps}/5 ({prog.percent}%)
                       </td>
                       <td className="px-3 py-3">
                         {decideWriterId ? room.students[decideWriterId]?.name : '—'}
@@ -188,7 +171,6 @@ export function TeacherResultsView({
         </div>
       )}
 
-      {/* TAB 2: All Answers by Group */}
       {tab === 'groups' && (
         <div className="space-y-4">
           {PHILOSOPHY_ORDER.map((id) => {
@@ -220,7 +202,6 @@ export function TeacherResultsView({
                 </div>
 
                 <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  {/* Merged Group Answers */}
                   <div className="space-y-2.5 text-sm">
                     <div>
                       <span className="text-xs font-extrabold uppercase text-slate-400">
@@ -273,7 +254,6 @@ export function TeacherResultsView({
                     </div>
                   </div>
 
-                  {/* Ideas & Proposals Log */}
                   <div className="space-y-3 text-xs">
                     <div>
                       <div className="font-extrabold uppercase text-slate-400">
@@ -348,7 +328,6 @@ export function TeacherResultsView({
         </div>
       )}
 
-      {/* TAB 3: All Answers by Individual Student */}
       {tab === 'students' && (
         <div className="space-y-3">
           {students.length === 0 && (
@@ -360,8 +339,8 @@ export function TeacherResultsView({
             const ticket = room.exitTickets[s.id];
             const sIdeas = ideas.filter((i) => i.studentId === s.id);
             const sRatings = ratings.filter((r) => r.studentId === s.id);
-            const groupNum = s.groupId ? getGroupNumber(s.groupId) : null;
-            const theme = s.groupId ? PHILOSOPHY_THEMES[s.groupId] : null;
+            const groupNum = getGroupNumber(s.groupId);
+            const theme = PHILOSOPHY_THEMES[s.groupId];
 
             return (
               <div
@@ -373,17 +352,14 @@ export function TeacherResultsView({
                     <span className="text-base font-black text-slate-900 dark:text-white">
                       {s.name}
                     </span>
-                    {s.groupId && theme && groupNum && (
-                      <span
-                        className="rounded-full px-2.5 py-0.5 text-[11px] font-black text-white"
-                        style={{ backgroundColor: theme.hex }}
-                      >
-                        Group {groupNum} · {t.philosophies[s.groupId].shortName}
-                      </span>
-                    )}
+                    <span
+                      className="rounded-full px-2.5 py-0.5 text-[11px] font-black text-white"
+                      style={{ backgroundColor: theme.hex }}
+                    >
+                      Group {groupNum} · {t.philosophies[s.groupId].shortName}
+                    </span>
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs font-bold text-slate-500">
-                    <span>Entry: {s.entryVote ?? '—'}</span>
                     <span>Cards: {s.cardsFlippedCount}/3</span>
                     <span>Score: {s.score} pts</span>
                   </div>

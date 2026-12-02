@@ -14,3 +14,8 @@
 [server.scale]
   min = 0
   max = 1
+
+[[redirects]]
+  from = "/join/*"
+  to = "/index.html"
+  status = 200

@@ -6,13 +6,13 @@ import {
   REACTION_COOLDOWN_MS,
   STAGE_DEFAULT_DURATION_MS,
   STAGE_ORDER,
-  assignRandomBalancedGroups,
   calculateQuickFirePoints,
+  canTakeOverWriter,
   computeRemainingMs,
   createInitialRoomState,
   getGroupWriterId,
-  getStageIndex,
   pickBalancedGroup,
+  rebalanceGroups,
 } from '../shared/logic.js';
 import type {
   EntryVote,
@@ -43,6 +43,7 @@ const QUICK_FIRE_ANSWERS: PhilosophyId[] = [
 export interface StoredRoom {
   state: RoomState;
   hostSecret: string;
+  studentTokens: Record<string, string>;
   lastReactionByStudent: Record<string, number>;
   processedActionIds: Set<string>;
 }
@@ -82,13 +83,18 @@ export class RoomManager {
     if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
     try {
       const raw = fs.readFileSync(this.persistPath, 'utf-8');
-      const parsed = JSON.parse(raw) as Array<{ state: RoomState; hostSecret: string }>;
+      const parsed = JSON.parse(raw) as Array<{
+        state: RoomState;
+        hostSecret: string;
+        studentTokens?: Record<string, string>;
+      }>;
       let latestCreatedAt = -1;
       for (const item of parsed) {
         if (item?.state?.code && item.hostSecret) {
           this.rooms.set(item.state.code, {
             state: item.state,
             hostSecret: item.hostSecret,
+            studentTokens: item.studentTokens ?? {},
             lastReactionByStudent: {},
             processedActionIds: new Set(),
           });
@@ -113,6 +119,7 @@ export class RoomManager {
         const serialized = Array.from(this.rooms.values()).map((r) => ({
           state: r.state,
           hostSecret: r.hostSecret,
+          studentTokens: r.studentTokens,
         }));
         fs.writeFileSync(this.persistPath, JSON.stringify(serialized, null, 2), 'utf-8');
       } catch {
@@ -137,10 +144,10 @@ export class RoomManager {
     const code = this.generateCode();
     const hostSecret = crypto.randomUUID();
     const state = createInitialRoomState(code, nowMs);
-    state.groupsDrawn = true;
     this.rooms.set(code, {
       state,
       hostSecret,
+      studentTokens: {},
       lastReactionByStudent: {},
       processedActionIds: new Set(),
     });
@@ -158,82 +165,116 @@ export class RoomManager {
     return this.rooms.get(this.activeRoomCode);
   }
 
-  joinActiveStudent(
-    rawName: string,
-    existingStudentId?: string,
-    nowMs: number = Date.now()
-  ): { ok: true; state: RoomState; studentId: string } | { ok: false; error: string } {
-    const active = this.getActiveRoom();
-    if (!active) return { ok: false, error: 'NO_ACTIVE_ROOM' };
-    return this.joinStudent(active.state.code, rawName, existingStudentId, nowMs);
-  }
-
   verifyHost(code: string, hostSecret?: string): boolean {
     const room = this.getRoom(code);
     if (!room || !hostSecret) return false;
     return room.hostSecret === hostSecret;
   }
 
+  joinActiveStudent(
+    rawName: string,
+    existingStudentId?: string,
+    deviceToken?: string,
+    nowMs: number = Date.now()
+  ):
+    | { ok: true; state: RoomState; studentId: string; deviceToken: string; restored: boolean }
+    | { ok: false; error: string } {
+    const active = this.getActiveRoom();
+    if (!active) return { ok: false, error: 'NO_ACTIVE_ROOM' };
+    return this.joinStudent(active.state.code, rawName, existingStudentId, deviceToken, nowMs);
+  }
+
   /**
-   * Joins a student by display name only.
-   * If a student with the same name (case-insensitive) or existingStudentId already exists
-   * in the room, restores their exact seat & group across devices.
+   * Joins a student by unique display name.
+   * - If the name already exists AND the device presents a matching token or studentId,
+   *   restores that student's exact group and answers.
+   * - If the name is taken by a different device/person, rejects with NAME_TAKEN.
+   * - New students are immediately placed in the smallest group (random tie-break).
    */
   joinStudent(
     code: string,
     rawName: string,
     existingStudentId?: string,
+    deviceToken?: string,
     nowMs: number = Date.now()
-  ): { ok: true; state: RoomState; studentId: string } | { ok: false; error: string } {
+  ):
+    | { ok: true; state: RoomState; studentId: string; deviceToken: string; restored: boolean }
+    | { ok: false; error: string } {
     const room = this.getRoom(code);
     if (!room) return { ok: false, error: 'ROOM_NOT_FOUND' };
 
     const cleanName = rawName.trim().slice(0, 32);
     if (!cleanName) return { ok: false, error: 'INVALID_NAME' };
 
-    // 1. Restore by existingStudentId
-    if (existingStudentId && room.state.students[existingStudentId]) {
-      room.state.students[existingStudentId].name = cleanName;
-      room.state.students[existingStudentId].connected = true;
-      this.schedulePersist();
-      return { ok: true, state: room.state, studentId: existingStudentId };
-    }
-
-    // 2. Restore by matching display name (for late reopen / dead phone recovery)
     const lowerName = cleanName.toLowerCase();
     const matchedByName = Object.values(room.state.students).find(
       (s) => s.name.trim().toLowerCase() === lowerName
     );
+
     if (matchedByName) {
+      const savedToken = room.studentTokens[matchedByName.id];
+      const tokenMatches = Boolean(deviceToken && savedToken && deviceToken === savedToken);
+      const idMatches = Boolean(existingStudentId && existingStudentId === matchedByName.id);
+
+      if (!tokenMatches && !idMatches) {
+        return { ok: false, error: 'NAME_TAKEN' };
+      }
+
+      matchedByName.name = cleanName;
       matchedByName.connected = true;
+      matchedByName.disconnectedAt = null;
+      const issuedToken = savedToken || crypto.randomUUID();
+      room.studentTokens[matchedByName.id] = issuedToken;
       this.schedulePersist();
-      return { ok: true, state: room.state, studentId: matchedByName.id };
+      return {
+        ok: true,
+        state: room.state,
+        studentId: matchedByName.id,
+        deviceToken: issuedToken,
+        restored: true,
+      };
     }
 
-    // 3. New student: randomly assigned to one of the 5 balanced groups immediately
-    const studentId = existingStudentId || crypto.randomUUID();
+    // New unique student: immediately assign to smallest group (random tie-break)
+    const studentId = crypto.randomUUID();
+    const newToken = crypto.randomUUID();
     const groupId = pickBalancedGroup(room.state.students, (max) => crypto.randomInt(0, max));
+
     room.state.students[studentId] = {
       id: studentId,
       name: cleanName,
       groupId,
-      arrivedInGroup: false,
       joinedAt: nowMs,
       connected: true,
+      disconnectedAt: null,
       cardsFlippedCount: 0,
       entryVote: null,
       score: 0,
       exitTicketSubmitted: false,
     };
+    room.studentTokens[studentId] = newToken;
 
     this.schedulePersist();
-    return { ok: true, state: room.state, studentId };
+    return {
+      ok: true,
+      state: room.state,
+      studentId,
+      deviceToken: newToken,
+      restored: false,
+    };
   }
 
-  setStudentConnected(code: string, studentId: string, connected: boolean): boolean {
+  setStudentConnected(
+    code: string,
+    studentId: string,
+    connected: boolean,
+    nowMs: number = Date.now()
+  ): boolean {
     const room = this.getRoom(code);
-    if (!room || !room.state.students[studentId]) return false;
-    room.state.students[studentId].connected = connected;
+    const student = room?.state.students[studentId];
+    if (!student) return false;
+    student.connected = connected;
+    student.disconnectedAt = connected ? null : nowMs;
     return true;
   }
 
@@ -258,45 +299,12 @@ export class RoomManager {
         return { ok: true, broadcastState: true };
       }
 
-      case 'TEACHER_DRAW_GROUPS': {
-        if (state.groupsDrawn && state.redrawCount >= 1) {
-          return { ok: false, error: 'REDRAW_LIMIT_REACHED' };
-        }
-        if (state.groupsDrawn) {
-          state.redrawCount += 1;
-        }
-        assignRandomBalancedGroups(state.students, (max) => crypto.randomInt(0, max));
-        state.groupsDrawn = true;
-        state.revealTriggeredAt = nowMs;
-        state.stage = 'move';
-        if (getStageIndex(state.unlockedStage) < getStageIndex('move')) {
-          state.unlockedStage = 'move';
-        }
-        const moveDuration = STAGE_DEFAULT_DURATION_MS.move;
-        state.timer = {
-          status: 'running',
-          durationMs: moveDuration,
-          remainingMsAtPause: moveDuration,
-          endsAtServerMs: nowMs + moveDuration,
-        };
-        this.schedulePersist();
-        return { ok: true, broadcastState: true };
-      }
-
       case 'TEACHER_SET_STAGE': {
         const nextStage = String(payload.stage ?? '') as StageId;
         if (!STAGE_ORDER.includes(nextStage)) {
           return { ok: false, error: 'INVALID_STAGE' };
         }
-        if (nextStage !== 'lobby' && !state.groupsDrawn) {
-          // Ensure every student has a group if teacher skips directly past lobby
-          assignRandomBalancedGroups(state.students, (max) => crypto.randomInt(0, max));
-          state.groupsDrawn = true;
-        }
         state.stage = nextStage;
-        if (getStageIndex(nextStage) > getStageIndex(state.unlockedStage)) {
-          state.unlockedStage = nextStage;
-        }
         const defaultDuration = STAGE_DEFAULT_DURATION_MS[nextStage];
         state.timer = {
           status: 'idle',
@@ -311,8 +319,26 @@ export class RoomManager {
         return { ok: true, broadcastState: true };
       }
 
-      case 'TEACHER_TRIGGER_REVEAL': {
-        state.revealTriggeredAt = nowMs;
+      case 'TEACHER_SET_PAUSED': {
+        const paused = Boolean(payload.paused);
+        state.sessionPaused = paused;
+        if (paused && state.timer.status === 'running') {
+          state.timer.remainingMsAtPause = computeRemainingMs(state.timer, nowMs);
+          state.timer.endsAtServerMs = null;
+          state.timer.status = 'paused';
+        } else if (!paused && state.timer.status === 'paused') {
+          state.timer.status = 'running';
+          state.timer.endsAtServerMs = nowMs + state.timer.remainingMsAtPause;
+        }
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'TEACHER_REBALANCE_GROUPS': {
+        rebalanceGroups(state.students, (max) => crypto.randomInt(0, max));
+        for (const id of PHILOSOPHY_ORDER) {
+          state.groups[id].writerOverrides = {};
+        }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -320,7 +346,7 @@ export class RoomManager {
       case 'TEACHER_ADD_STUDENT': {
         const cleanName = String(payload.name ?? '').trim().slice(0, 32);
         if (!cleanName) return { ok: false, error: 'INVALID_NAME' };
-        const joined = this.joinStudent(code, cleanName, undefined, nowMs);
+        const joined = this.joinStudent(code, cleanName, undefined, undefined, nowMs);
         if (!joined.ok) return { ok: false, error: joined.error };
         return { ok: true, broadcastState: true };
       }
@@ -329,6 +355,7 @@ export class RoomManager {
         const studentId = String(payload.studentId ?? '');
         if (!state.students[studentId]) return { ok: false, error: 'STUDENT_NOT_FOUND' };
         delete state.students[studentId];
+        delete stored.studentTokens[studentId];
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -339,8 +366,14 @@ export class RoomManager {
         if (!state.students[studentId] || !PHILOSOPHY_ORDER.includes(groupId)) {
           return { ok: false, error: 'INVALID_MOVE' };
         }
+        const prevGroupId = state.students[studentId].groupId;
         state.students[studentId].groupId = groupId;
-        state.students[studentId].arrivedInGroup = false;
+        // Clear writer override if moved out
+        for (const step of ['decide', 'build'] as const) {
+          if (state.groups[prevGroupId].writerOverrides[step] === studentId) {
+            delete state.groups[prevGroupId].writerOverrides[step];
+          }
+        }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -350,15 +383,18 @@ export class RoomManager {
         const timer = state.timer;
 
         if (command === 'start' || command === 'resume') {
-          if (timer.status === 'running') return { ok: true, broadcastState: false };
+          state.sessionPaused = false;
+          if (timer.status === 'running') return { ok: true, broadcastState: true };
           const rem = timer.status === 'ended' ? timer.durationMs : timer.remainingMsAtPause;
           timer.status = 'running';
           timer.endsAtServerMs = nowMs + rem;
         } else if (command === 'pause') {
-          if (timer.status !== 'running') return { ok: true, broadcastState: false };
-          timer.remainingMsAtPause = computeRemainingMs(timer, nowMs);
-          timer.endsAtServerMs = null;
-          timer.status = 'paused';
+          state.sessionPaused = true;
+          if (timer.status === 'running') {
+            timer.remainingMsAtPause = computeRemainingMs(timer, nowMs);
+            timer.endsAtServerMs = null;
+            timer.status = 'paused';
+          }
         } else if (command === 'add_minute') {
           const extra = 60_000;
           timer.durationMs += extra;
@@ -460,19 +496,9 @@ export class RoomManager {
     }
 
     const { state } = stored;
-    const unlockedIdx = getStageIndex(state.unlockedStage);
 
     switch (type) {
-      case 'STUDENT_CONFIRM_ARRIVED': {
-        if (unlockedIdx < getStageIndex('move')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-        student.arrivedInGroup = true;
-        this.schedulePersist();
-        return { ok: true, broadcastState: true };
-      }
-
       case 'STUDENT_ENTRY_VOTE': {
-        if (unlockedIdx < getStageIndex('entry')) return { ok: false, error: 'STAGE_LOCKED' };
         const vote = String(payload.vote ?? '') as EntryVote;
         if (vote !== 'quiet' && vote !== 'buzzing') {
           return { ok: false, error: 'INVALID_VOTE' };
@@ -483,9 +509,21 @@ export class RoomManager {
       }
 
       case 'STUDENT_CARDS_PROGRESS': {
-        if (unlockedIdx < getStageIndex('read')) return { ok: false, error: 'STAGE_LOCKED' };
         const count = Math.max(0, Math.min(3, Math.floor(Number(payload.count ?? 0))));
         student.cardsFlippedCount = Math.max(student.cardsFlippedCount, count);
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'STUDENT_TAKEOVER_WRITER': {
+        const stageId = String(payload.stageId ?? '') as 'decide' | 'build';
+        if (stageId !== 'decide' && stageId !== 'build') {
+          return { ok: false, error: 'INVALID_STAGE' };
+        }
+        if (!canTakeOverWriter(state, student.groupId, stageId, nowMs)) {
+          return { ok: false, error: 'WRITER_STILL_ACTIVE' };
+        }
+        state.groups[student.groupId].writerOverrides[stageId] = student.id;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -495,9 +533,6 @@ export class RoomManager {
         if (stageId !== 'decide' && stageId !== 'build') {
           return { ok: false, error: 'INVALID_STAGE' };
         }
-        if (unlockedIdx < getStageIndex(stageId)) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const text = String(payload.text ?? '').trim().slice(0, 320);
         const shared = Boolean(payload.shared);
         const ideaId = `${stageId}:${student.id}`;
@@ -524,9 +559,6 @@ export class RoomManager {
         if (stageId !== 'decide' && stageId !== 'build') {
           return { ok: false, error: 'INVALID_STAGE' };
         }
-        if (unlockedIdx < getStageIndex(stageId)) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const kind = String(payload.kind ?? '') as GroupProposal['kind'];
         if (!['move', 'stance', 'rule', 'risk'].includes(kind)) {
           return { ok: false, error: 'INVALID_PROPOSAL_KIND' };
@@ -558,7 +590,6 @@ export class RoomManager {
       }
 
       case 'STUDENT_VOTE_ITEM': {
-        if (unlockedIdx < getStageIndex('decide')) return { ok: false, error: 'STAGE_LOCKED' };
         const targetType = String(payload.targetType ?? '');
         const targetId = String(payload.targetId ?? '');
         const vote = String(payload.vote ?? '');
@@ -591,10 +622,7 @@ export class RoomManager {
       }
 
       case 'GROUP_UPDATE_DECIDE': {
-        if (unlockedIdx < getStageIndex('decide')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
-        const writerId = getGroupWriterId(state.students, student.groupId, 'decide');
+        const writerId = getGroupWriterId(state, student.groupId, 'decide');
         if (writerId && writerId !== student.id) {
           return { ok: false, error: 'NOT_WRITER' };
         }
@@ -635,9 +663,6 @@ export class RoomManager {
       }
 
       case 'STUDENT_QUICKFIRE_ANSWER': {
-        if (unlockedIdx < getStageIndex('decide')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const qf = state.quickFire;
         if (!qf.active || qf.startedAtServerMs === null) {
           return { ok: false, error: 'QUICKFIRE_INACTIVE' };
@@ -672,10 +697,7 @@ export class RoomManager {
       }
 
       case 'GROUP_UPDATE_BUILD': {
-        if (unlockedIdx < getStageIndex('build')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
-        const writerId = getGroupWriterId(state.students, student.groupId, 'build');
+        const writerId = getGroupWriterId(state, student.groupId, 'build');
         if (writerId && writerId !== student.id) {
           return { ok: false, error: 'NOT_WRITER' };
         }
@@ -720,9 +742,6 @@ export class RoomManager {
       }
 
       case 'STUDENT_RATE_PRESENTATION': {
-        if (unlockedIdx < getStageIndex('share')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const targetGroupId = String(payload.targetGroupId ?? '') as PhilosophyId;
         if (!PHILOSOPHY_ORDER.includes(targetGroupId)) {
           return { ok: false, error: 'INVALID_GROUP' };
@@ -744,9 +763,6 @@ export class RoomManager {
       }
 
       case 'STUDENT_REACTION': {
-        if (unlockedIdx < getStageIndex('share')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const typeStr = String(payload.reaction ?? '') as ReactionType;
         if (typeStr !== 'clap' && typeStr !== 'idea' && typeStr !== 'question') {
           return { ok: false, error: 'INVALID_REACTION' };
@@ -768,9 +784,6 @@ export class RoomManager {
       }
 
       case 'STUDENT_SUBMIT_EXIT_TICKET': {
-        if (unlockedIdx < getStageIndex('exit')) return { ok: false, error: 'STAGE_LOCKED' };
-        if (!student.groupId) return { ok: false, error: 'NO_GROUP_ASSIGNED' };
-
         const rawMix = (payload.mix ?? {}) as Record<string, unknown>;
         const mix = {} as Record<PhilosophyId, number>;
         for (const id of PHILOSOPHY_ORDER) {
