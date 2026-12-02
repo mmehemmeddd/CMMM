@@ -191,6 +191,14 @@ export function getGroupDecideDialTally(room: RoomState, groupId: PhilosophyId):
   );
 }
 
+export function getGroupDecideMistakeTally(room: RoomState, groupId: PhilosophyId): VoteTally<string> {
+  const members = getGroupMembers(room.students, groupId);
+  return tallySingleChoice(
+    members.map((m) => m.decideMistakeChoice),
+    room.groups[groupId]?.tieBreakers?.decideMistake
+  );
+}
+
 export function getGroupBuildRulesSummary(room: RoomState, groupId: PhilosophyId): {
   topRules: string[];
   counts: Record<string, number>;

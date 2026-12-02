@@ -222,7 +222,7 @@ export function StudentView({
   }
 
   return (
-    <div className="mx-auto max-w-xl px-3 pb-16 pt-2 sm:px-5">
+    <div className="mx-auto max-w-xl px-3 pb-6 pt-2 sm:px-5">
       <FloatingReactions events={reactions} />
       {revealOverlay}
 
@@ -350,7 +350,13 @@ export function StudentView({
             onAction('STUDENT_DECIDE_MOVE', { choiceId })
           }
           onVoteDial={(tag: RuleTag) => onAction('STUDENT_DECIDE_DIAL', { tag })}
+          onVoteMistake={(choiceId: string) =>
+            onAction('STUDENT_DECIDE_MISTAKE', { choiceId })
+          }
           onTieBreak={(field, value) => onAction('STUDENT_TIEBREAK', { field, value })}
+          onSaveNote={(stageId, text) =>
+            onAction('STUDENT_STEP_NOTE', { stageId, text })
+          }
           onNextStage={() => {
             setActiveTab('build');
             window.scrollTo({ top: 0, behavior: 'smooth' });

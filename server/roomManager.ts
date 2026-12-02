@@ -279,11 +279,14 @@ export class RoomManager {
       cardChecks: {},
       decideMoveChoice: null,
       decideDialChoice: null,
+      decideMistakeChoice: null,
       buildRuleChoices: [],
       buildRuleTagVotes: {},
       buildRiskChoice: null,
       score: 0,
       exitTicketSubmitted: false,
+      stepNotes: {},
+      answerTimestamps: {},
     };
     room.studentTokens[studentId] = newToken;
 
@@ -577,6 +580,7 @@ export class RoomManager {
           return { ok: false, error: 'INVALID_CARD_CHECK' };
         }
         student.cardChecks[cardId] = status;
+        student.answerTimestamps[`card:${cardId}`] = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -585,6 +589,7 @@ export class RoomManager {
         const choiceId = String(payload.choiceId ?? '').slice(0, 32);
         if (!choiceId) return { ok: false, error: 'INVALID_CHOICE' };
         student.decideMoveChoice = choiceId;
+        student.answerTimestamps.decideMove = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -595,6 +600,16 @@ export class RoomManager {
           return { ok: false, error: 'INVALID_TAG' };
         }
         student.decideDialChoice = tag;
+        student.answerTimestamps.decideDial = nowMs;
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'STUDENT_DECIDE_MISTAKE': {
+        const choiceId = String(payload.choiceId ?? '').slice(0, 32);
+        if (!choiceId) return { ok: false, error: 'INVALID_CHOICE' };
+        student.decideMistakeChoice = choiceId;
+        student.answerTimestamps.decideMistake = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -603,6 +618,7 @@ export class RoomManager {
         const rawIds = Array.isArray(payload.ruleIds) ? payload.ruleIds : [];
         const unique = Array.from(new Set(rawIds.map((r) => String(r).slice(0, 32)).filter(Boolean)));
         student.buildRuleChoices = unique.slice(0, 3);
+        student.answerTimestamps.buildRules = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -614,6 +630,7 @@ export class RoomManager {
           return { ok: false, error: 'INVALID_RULE_TAG' };
         }
         student.buildRuleTagVotes[ruleId] = tag;
+        student.answerTimestamps[`buildRuleTag:${ruleId}`] = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -622,6 +639,22 @@ export class RoomManager {
         const riskId = String(payload.riskId ?? '').slice(0, 32);
         if (!riskId) return { ok: false, error: 'INVALID_RISK' };
         student.buildRiskChoice = riskId;
+        student.answerTimestamps.buildRisk = nowMs;
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'STUDENT_STEP_NOTE': {
+        const stageId = String(payload.stageId ?? '') as StageId;
+        if (!STAGE_ORDER.includes(stageId)) {
+          return { ok: false, error: 'INVALID_STAGE' };
+        }
+        const text = String(payload.text ?? '').trim().slice(0, 80);
+        if (text) {
+          student.stepNotes[stageId] = { text, updatedAt: nowMs };
+        } else {
+          delete student.stepNotes[stageId];
+        }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -636,6 +669,8 @@ export class RoomManager {
           if (val === 'teacher_sets' || val === 'we_set_together' || val === 'students_decide') {
             group.tieBreakers.decideDial = val;
           }
+        } else if (field === 'decideMistake') {
+          group.tieBreakers.decideMistake = String(payload.value ?? '').slice(0, 32);
         } else if (field === 'buildRisk') {
           group.tieBreakers.buildRisk = String(payload.value ?? '').slice(0, 32);
         } else if (field === 'buildRuleTag') {
@@ -709,6 +744,7 @@ export class RoomManager {
           reaction,
           updatedAt: nowMs,
         };
+        student.answerTimestamps[`share:${targetGroupId}`] = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -757,6 +793,7 @@ export class RoomManager {
           submittedAt: nowMs,
         };
         student.exitTicketSubmitted = true;
+        student.answerTimestamps.exit = nowMs;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }

@@ -38,6 +38,7 @@ export interface Student {
   // Step 2: Decide
   decideMoveChoice: string | null;
   decideDialChoice: RuleTag | null;
+  decideMistakeChoice: string | null;
   // Step 3: Build (pick 3 of 8, tag each, pick 1 of 4 risks)
   buildRuleChoices: string[];
   buildRuleTagVotes: Record<string, RuleTag>;
@@ -46,11 +47,15 @@ export interface Student {
   score: number;
   // Step 5: Exit ticket
   exitTicketSubmitted: boolean;
+  // Optional short note per step (max 80 chars) & per-tap timestamps
+  stepNotes: Partial<Record<StageId, { text: string; updatedAt: number }>>;
+  answerTimestamps: Record<string, number>;
 }
 
 export interface GroupTieBreakers {
   decideMove?: string;
   decideDial?: RuleTag;
+  decideMistake?: string;
   buildRisk?: string;
   buildRuleTags?: Record<string, RuleTag>;
 }
