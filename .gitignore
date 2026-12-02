@@ -2,6 +2,7 @@ node_modules
 dist
 dist-server
 data
+.netlify
 .env
 *.local
 .DS_Store

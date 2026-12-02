@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { RoomManager, sanitizeRoomForStudent } from './roomManager.js';
 
@@ -265,10 +266,14 @@ export function createAppServer(persistPath?: string | null) {
     });
   });
 
-  return { app, server, roomManager };
+  return { app, server, roomManager, wss };
 }
 
-if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+const isDirectEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectEntry) {
   const { server } = createAppServer();
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Philosophy Lab server listening on http://0.0.0.0:${PORT}`);
