@@ -55,7 +55,7 @@ export function Stage3Decide({
   const theme = PHILOSOPHY_THEMES[groupId];
   const phil = t.philosophies[groupId];
 
-  const writerId = getGroupWriterId(room, groupId, 'decide');
+  const writerId = getGroupWriterId(room, groupId, 'decide', Date.now() + clockOffsetMs);
   const isWriter = writerId === me.id;
 
   const [draftResponse, setDraftResponse] = useState(group.scenarioResponse);

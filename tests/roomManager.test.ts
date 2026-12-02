@@ -85,7 +85,7 @@ describe('Philosophy Lab RoomManager & Logic', () => {
     expect(prog.percent).toBe(60);
   });
 
-  it('rotates Writer per step, protects private ideas, and allows Writer takeover after 30s offline', () => {
+  it('rotates Writer per step, protects private ideas, and auto-skips offline Writers after 30s', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(1_000);
 
@@ -102,62 +102,44 @@ describe('Philosophy Lab RoomManager & Logic', () => {
       groupId: 'essentialism',
     });
 
-    const decideWriter = getGroupWriterId(state, 'essentialism', 'decide');
-    const buildWriter = getGroupWriterId(state, 'essentialism', 'build');
+    const decideWriter = getGroupWriterId(state, 'essentialism', 'decide', 2_000);
+    const buildWriter = getGroupWriterId(state, 'essentialism', 'build', 2_000);
     expect(decideWriter).not.toBe(buildWriter);
 
-    const nonWriter = buildWriter === s1.studentId ? s2.studentId : s1.studentId;
+    const teammate = buildWriter === s1.studentId ? s2.studentId : s1.studentId;
 
     // Private idea hidden from teammate until shared
-    manager.handleStudentAction(state.code, nonWriter, 'idea-priv', 'STUDENT_SAVE_IDEA', {
+    manager.handleStudentAction(state.code, teammate, 'idea-priv', 'STUDENT_SAVE_IDEA', {
       stageId: 'build',
       text: 'Private draft rule',
       shared: false,
     });
     expect(Object.keys(sanitizeRoomForStudent(state, buildWriter!).ideas)).toHaveLength(0);
-    expect(Object.keys(sanitizeRoomForStudent(state, nonWriter).ideas)).toHaveLength(1);
+    expect(Object.keys(sanitizeRoomForStudent(state, teammate).ideas)).toHaveLength(1);
 
-    // Non-writer blocked from editing directly
-    const blockedEdit = manager.handleStudentAction(state.code, nonWriter, 'edit-1', 'GROUP_UPDATE_BUILD', {
+    // Non-writer blocked from editing directly while writer is online
+    const blockedEdit = manager.handleStudentAction(state.code, teammate, 'edit-1', 'GROUP_UPDATE_BUILD', {
       risk: 'Should be blocked',
     });
     expect(blockedEdit.ok).toBe(false);
     expect(blockedEdit.error).toBe('NOT_WRITER');
 
-    // Takeover blocked while writer is still online
-    const earlyTakeover = manager.handleStudentAction(
-      state.code,
-      nonWriter,
-      'take-1',
-      'STUDENT_TAKEOVER_WRITER',
-      { stageId: 'build' },
-      10_000
-    );
-    expect(earlyTakeover.ok).toBe(false);
-    expect(earlyTakeover.error).toBe('WRITER_STILL_ACTIVE');
-
-    // Writer goes offline at 10_000 -> at 25_000 (15s offline) still blocked; at 41_000 (31s) allowed
+    // Writer goes offline at 10_000 -> before 30s (at 25_000) still writer; after 30s (at 41_000) auto-skips to online teammate
     manager.setStudentConnected(state.code, buildWriter!, false, 10_000);
-    const tooSoon = manager.handleStudentAction(
-      state.code,
-      nonWriter,
-      'take-2',
-      'STUDENT_TAKEOVER_WRITER',
-      { stageId: 'build' },
-      25_000
-    );
-    expect(tooSoon.ok).toBe(false);
+    expect(getGroupWriterId(state, 'essentialism', 'build', 25_000)).toBe(buildWriter);
+    expect(getGroupWriterId(state, 'essentialism', 'build', 41_000)).toBe(teammate);
 
-    const allowedTakeover = manager.handleStudentAction(
+    // Online teammate can now edit seamlessly at 41_000 without being blocked
+    const autoPromotedEdit = manager.handleStudentAction(
       state.code,
-      nonWriter,
-      'take-3',
-      'STUDENT_TAKEOVER_WRITER',
-      { stageId: 'build' },
+      teammate,
+      'edit-2',
+      'GROUP_UPDATE_BUILD',
+      { risk: 'Auto-skipped offline writer cleanly' },
       41_000
     );
-    expect(allowedTakeover.ok).toBe(true);
-    expect(getGroupWriterId(state, 'essentialism', 'build')).toBe(nonWriter);
+    expect(autoPromotedEdit.ok).toBe(true);
+    expect(state.groups.essentialism.risk).toBe('Auto-skipped offline writer cleanly');
   });
 
   it('re-balances groups so sizes differ by at most 1', () => {
@@ -188,32 +170,42 @@ describe('Philosophy Lab RoomManager & Logic', () => {
     }
   });
 
-  it('syncs timer controls and session pause without locking students', () => {
+  it('starts 10-minute session on Start Group Work even with incomplete groups and marks late joiners', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(10_000);
+    expect(state.started).toBe(false);
 
-    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_SET_STAGE', { stage: 'share' }, 10_000);
-    expect(state.timer.durationMs).toBe(60_000);
+    // Incomplete class (only 3 students joined)
+    const early = manager.joinActiveStudent('Early', undefined, undefined, 11_000);
+    manager.joinActiveStudent('Early2', undefined, undefined, 12_000);
+    manager.joinActiveStudent('Early3', undefined, undefined, 13_000);
+    if (!early.ok) throw new Error('Join failed');
+    expect(state.students[early.studentId].joinedLate).toBe(false);
 
-    manager.handleTeacherAction(
-      state.code,
-      hostSecret,
-      'TEACHER_TIMER_CONTROL',
-      { command: 'start' },
-      20_000
-    );
-    expect(computeRemainingMs(state.timer, 35_000)).toBe(45_000);
+    // Teacher clicks Start Group Work -> 10-min (600_000ms) server-synced timer starts immediately
+    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_START_SESSION', {}, 20_000);
+    expect(state.started).toBe(true);
+    expect(state.stage).toBe('read');
+    expect(state.timer.durationMs).toBe(600_000);
+    expect(state.timer.status).toBe('running');
+    expect(computeRemainingMs(state.timer, 50_000)).toBe(570_000);
 
-    manager.handleTeacherAction(
-      state.code,
-      hostSecret,
-      'TEACHER_SET_PAUSED',
-      { paused: true },
-      35_000
-    );
+    // Late joiner after start gets joinedLate = true and is placed in smallest group
+    const late = manager.joinActiveStudent('LateStudent', undefined, undefined, 55_000);
+    if (!late.ok) throw new Error('Late join failed');
+    expect(state.students[late.studentId].joinedLate).toBe(true);
+
+    // Pause, +1 min, and End Session
+    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_SET_PAUSED', { paused: true }, 60_000);
     expect(state.sessionPaused).toBe(true);
-    expect(state.timer.status).toBe('paused');
-    expect(computeRemainingMs(state.timer, 99_000)).toBe(45_000);
+    expect(computeRemainingMs(state.timer, 99_000)).toBe(560_000);
+
+    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_TIMER_CONTROL', { command: 'add_minute' }, 99_000);
+    expect(computeRemainingMs(state.timer, 99_000)).toBe(620_000);
+
+    manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_END_SESSION', {}, 100_000);
+    expect(state.sessionEnded).toBe(true);
+    expect(state.timer.status).toBe('ended');
   });
 
   it('caps quick-fire speed bonus so accuracy always dominates speed', () => {

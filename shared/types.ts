@@ -30,6 +30,7 @@ export interface Student {
   name: string;
   groupId: PhilosophyId;
   joinedAt: number;
+  joinedLate: boolean;
   connected: boolean;
   disconnectedAt: number | null;
   cardsFlippedCount: number;
@@ -136,6 +137,8 @@ export interface RoomState {
   code: string;
   createdAt: number;
   expectedStudents: number;
+  started: boolean;
+  sessionEnded: boolean;
   stage: StageId;
   sessionPaused: boolean;
   timer: TimerState;

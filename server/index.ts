@@ -104,9 +104,10 @@ export function createAppServer(persistPath?: string | null) {
       return;
     }
     const hostSecret = req.header('x-host-secret');
+    const studentId = req.header('x-student-id');
     const isHost = roomManager.verifyHost(stored.state.code, hostSecret);
     res.json({
-      room: isHost ? stored.state : sanitizeRoomForStudent(stored.state),
+      room: isHost ? stored.state : sanitizeRoomForStudent(stored.state, studentId),
       serverNow: Date.now(),
     });
   });
@@ -191,8 +192,33 @@ export function createAppServer(persistPath?: string | null) {
     });
   }
 
+  const aliveSockets = new WeakSet<WebSocket>();
+
+  const heartbeatInterval = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!aliveSockets.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      aliveSockets.delete(ws);
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.ping();
+      }
+    }
+  }, 20_000);
+  heartbeatInterval.unref?.();
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
+  });
+
   wss.on('connection', (ws) => {
+    aliveSockets.add(ws);
+    ws.on('pong', () => {
+      aliveSockets.add(ws);
+    });
     ws.on('message', (raw) => {
+      aliveSockets.add(ws);
       try {
         const msg = JSON.parse(raw.toString()) as {
           type: string;

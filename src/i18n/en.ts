@@ -81,12 +81,69 @@ export const en = {
   },
 
   stages: {
-    read: { num: '1', short: 'Read', title: '1. Read · Philosophy Cards', prompt: 'Flip all 3 cards, spin the dial & test teacher moves.' },
-    decide: { num: '2', short: 'Decide', title: '2. Decide · Scenario & Quick-Fire', prompt: 'Write your idea first, merge with the Writer & play Quick-Fire.' },
-    build: { num: '3', short: 'Build', title: '3. Build · 3 Rules & 1 Risk', prompt: 'Write your idea first, craft 3 rules & name 1 risk.' },
-    share: { num: '4', short: 'Share', title: '4. Share · Present & Listen', prompt: 'Show your full-screen Present Card & rate other groups 1–5.' },
-    exit: { num: '5', short: 'Exit', title: '5. Exit · Philosophy Mix', prompt: 'Adjust your 5 sliders & finish 3 quick prompts.' },
-  } as Record<StageId, { num: string; short: string; title: string; prompt: string }>,
+    read: {
+      num: '1',
+      short: 'Read',
+      title: 'Step 1 · Read',
+      prompt: 'Flip all 3 cards to learn your group’s philosophy.',
+      suggestedTime: '2 min',
+      whatToDo: 'Tap each of the 3 cards to read your group’s belief, teacher role, and classroom look.',
+      howItWorksExample: 'Example: Essentialism card 3 shows students entering silently for a 5-minute warm-up while raising hands before speaking.',
+      doneButton: 'Done → Next: 2 Decide',
+    },
+    decide: {
+      num: '2',
+      short: 'Decide',
+      title: 'Step 2 · Decide',
+      prompt: 'Respond to the calling-out classroom disruption.',
+      suggestedTime: '2 min',
+      whatToDo: 'Write your own 1–2 sentence idea first, then merge your team’s best first move with the Writer.',
+      howItWorksExample: 'Example: A Constructivism team writes "Hold up a 5-second wait sign so calling out stops stealing think-time, then ask pairs."',
+      doneButton: 'Done → Next: 3 Build',
+    },
+    build: {
+      num: '3',
+      short: 'Build',
+      title: 'Step 3 · Build',
+      prompt: 'Create 3 classroom rules and name 1 risk.',
+      suggestedTime: '3 min',
+      whatToDo: 'Pick or write 3 rules, tag who decides each rule, drag to rank #1–#3, and name 1 real risk.',
+      howItWorksExample: 'Example: Progressivism tags "Use our table signal when noise rises" as [We set together] and names Risk: "Loud tables can lose shy voices."',
+      doneButton: 'Done → Next: 4 Share',
+    },
+    share: {
+      num: '4',
+      short: 'Share',
+      title: 'Step 4 · Share',
+      prompt: 'Present your card and rate other teams.',
+      suggestedTime: '2 min',
+      whatToDo: 'Open your full-screen Present Card when presenting, and rate other groups 1–5 with one helpful note.',
+      howItWorksExample: 'Example: Rate Group 1 (4★) and write: "Very clear entry routine—curious how you handle creative debate."',
+      doneButton: 'Done → Next: 5 Exit',
+    },
+    exit: {
+      num: '5',
+      short: 'Exit',
+      title: 'Step 5 · Exit',
+      prompt: 'Mix your personal teaching philosophy and reflect.',
+      suggestedTime: '1 min',
+      whatToDo: 'Slide the 5 philosophy bars to match your own teaching style and finish the 3 short prompts.',
+      howItWorksExample: 'Example: Constructivism 85, Progressivism 70, Essentialism 40 — "I want to borrow 5-second wait time from Constructivism."',
+      doneButton: 'Done · Submit Exit Ticket',
+    },
+  } as Record<
+    StageId,
+    {
+      num: string;
+      short: string;
+      title: string;
+      prompt: string;
+      suggestedTime: string;
+      whatToDo: string;
+      howItWorksExample: string;
+      doneButton: string;
+    }
+  >,
 
   timer: {
     idle: 'Ready',
@@ -423,11 +480,23 @@ export const en = {
     continueNow: 'Start Tasks Now',
   },
 
+  lobby: {
+    waitingTitle: 'You are in! Waiting for teacher to start…',
+    waitingSubtitle: 'Your group is already set! Look around for teammates with your group number while others join.',
+    joinedSuffix: 'joined',
+    incompleteOkNote: 'You do not have to wait for every seat—your teacher will press Start Group Work shortly.',
+    teammatesHeading: 'Your Group So Far',
+  },
+
   studentShell: {
     groupLabel: 'Group',
     membersLabel: 'Team',
     progressLabel: 'Group Progress',
     sessionPausedBanner: 'Session paused by teacher — you can keep reading at your own pace.',
+    sessionEndedBanner: 'Session ended by teacher — make sure you submit your Exit Ticket!',
+    lateJoinBanner: 'You joined late — here is the current step.',
+    howItWorksLabel: 'How it works',
+    timeLeftLabel: 'Time left',
     reopenReveal: 'Group Card',
   },
 
@@ -677,7 +746,11 @@ export const en = {
     scanToJoin: 'Scan QR or open link to join',
     copyJoinLink: 'Copy Join Link',
     copiedLink: 'Copied!',
-    unlockNext: 'Projector Step / Timer Focus',
+    unlockNext: 'Projector Step Spotlight',
+    startGroupWork: 'Start Group Work (10 min)',
+    sessionLiveBadge: 'Session Live (10:00 timer)',
+    endSessionButton: 'End Session',
+    sessionEndedBadge: 'Session Ended',
     rebalanceGroups: 'Re-balance Groups',
     pauseSession: 'Pause Session',
     resumeSession: 'Resume Session',

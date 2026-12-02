@@ -206,7 +206,7 @@ export function Stage4Build({
   const theme = PHILOSOPHY_THEMES[groupId];
   const phil = t.philosophies[groupId];
 
-  const writerId = getGroupWriterId(room, groupId, 'build');
+  const writerId = getGroupWriterId(room, groupId, 'build', Date.now() + clockOffsetMs);
   const isWriter = writerId === me.id;
 
   const [rules, setRules] = useState<RuleItem[]>(group.rules);

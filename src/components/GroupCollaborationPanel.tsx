@@ -53,18 +53,17 @@ export function GroupCollaborationPanel({
   const groupId = me.groupId;
   const theme = PHILOSOPHY_THEMES[groupId];
 
-  const writerId = getGroupWriterId(room, groupId, stageId);
-  const writerStudent = writerId ? room.students[writerId] : undefined;
-  const isWriter = writerId === me.id;
-
   const [nowMs, setNowMs] = useState(() => Date.now() + clockOffsetMs);
   useEffect(() => {
-    if (!writerStudent || writerStudent.connected) return;
     const id = window.setInterval(() => {
       setNowMs(Date.now() + clockOffsetMs);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [writerStudent, clockOffsetMs]);
+  }, [clockOffsetMs]);
+
+  const writerId = getGroupWriterId(room, groupId, stageId, nowMs);
+  const writerStudent = writerId ? room.students[writerId] : undefined;
+  const isWriter = writerId === me.id;
 
   const takeoverReady = canTakeOverWriter(room, groupId, stageId, nowMs);
   const offlineSecLeft =

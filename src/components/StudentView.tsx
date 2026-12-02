@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, PauseCircle, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Lightbulb,
+  PauseCircle,
+  Sparkles,
+  Users,
+} from 'lucide-react';
 import {
   PHILOSOPHY_THEMES,
   STAGE_ORDER,
@@ -17,10 +25,12 @@ import type {
   RuleTag,
   StageId,
 } from '../../shared/types';
+import { useServerTimer } from '../hooks/useServerTimer';
 import { getTranslations } from '../i18n';
-import { celebrateMilestone } from '../utils/feedback';
+import { celebrateMilestone, triggerHaptic } from '../utils/feedback';
 import { CircularTimer } from './CircularTimer';
 import { FloatingReactions } from './FloatingReactions';
+import { InterpretationBadge } from './InterpretationBadge';
 import { Stage2Read } from './stages/Stage2Read';
 import { Stage3Decide } from './stages/Stage3Decide';
 import { Stage4Build } from './stages/Stage4Build';
@@ -48,8 +58,36 @@ export function StudentView({
 }: StudentViewProps) {
   const t = getTranslations();
   const me = room.students[studentId];
-  const [activeTab, setActiveTab] = useState<StageId>('read');
+
+  const [activeTab, setActiveTab] = useState<StageId>(() =>
+    room.started ? room.stage : 'read'
+  );
   const [revealOpen, setRevealOpen] = useState<boolean>(showInitialReveal);
+  const [lateBannerVisible, setLateBannerVisible] = useState<boolean>(
+    Boolean(me?.joinedLate && room.started)
+  );
+  const prevStartedRef = useRef<boolean>(room.started);
+  const { formatted: timeLeftFormatted } = useServerTimer(room.timer, clockOffsetMs);
+
+  // Jump all waiting lobby phones straight to Step 1 when teacher presses Start Group Work
+  useEffect(() => {
+    if (!prevStartedRef.current && room.started) {
+      prevStartedRef.current = true;
+      setActiveTab('read');
+      setRevealOpen(false);
+      onClearInitialReveal();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (room.started) {
+      prevStartedRef.current = true;
+    }
+  }, [room.started, onClearInitialReveal]);
+
+  useEffect(() => {
+    if (me?.joinedLate && room.started) {
+      setActiveTab(room.stage);
+      setLateBannerVisible(true);
+    }
+  }, [me?.joinedLate, room.started, room.stage]);
 
   // Auto-dismiss the 2-second full-screen group reveal after joining
   useEffect(() => {
@@ -75,6 +113,7 @@ export function StudentView({
   const phil = t.philosophies[groupId];
   const groupNum = getGroupNumber(groupId);
   const members = getGroupMembers(room.students, groupId);
+  const totalJoined = Object.keys(room.students).length;
   const progress = getGroupProgress(room, groupId);
   const stageMeta = t.stages[activeTab];
 
@@ -86,48 +125,201 @@ export function StudentView({
     exit: progress.exitDone,
   };
 
-  return (
-    <div className="mx-auto max-w-xl px-3 pb-28 pt-3 sm:px-5">
-      <FloatingReactions events={reactions} />
+  const currentIdx = STAGE_ORDER.indexOf(activeTab);
+  const nextStageId: StageId | null =
+    currentIdx >= 0 && currentIdx < STAGE_ORDER.length - 1
+      ? STAGE_ORDER[currentIdx + 1]
+      : null;
 
-      {/* 2-Second Full-Screen Group Reveal Overlay */}
-      {revealOpen && (
+  const revealOverlay = revealOpen && (
+    <div
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center text-white"
+      style={{
+        background: `linear-gradient(155deg, ${theme.hex}, ${theme.hexDark})`,
+      }}
+    >
+      <div className="animate-pop-reveal max-w-md space-y-4">
+        <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-white/20 text-5xl font-black shadow-xl ring-4 ring-white/40">
+          {groupNum}
+        </div>
+        <p className="text-xl font-black text-white/95">
+          {t.revealOverlay.hi} {me.name}!
+        </p>
+        <h2 className="text-3xl font-black tracking-tight">
+          {t.revealOverlay.youAreIn} {groupNum} · {phil.name}
+        </h2>
+        <p className="text-sm font-bold text-white/85">
+          {t.revealOverlay.enteringWorkspace}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setRevealOpen(false);
+            onClearInitialReveal();
+          }}
+          className="mt-2 min-h-[48px] rounded-2xl bg-white px-6 text-sm font-black text-slate-900 shadow-lg"
+        >
+          {t.revealOverlay.continueNow}
+        </button>
+      </div>
+    </div>
+  );
+
+  // PRE-START LOBBY (Teacher has not pressed "Start Group Work" yet)
+  if (!room.started) {
+    return (
+      <div className="mx-auto max-w-xl px-3 pb-16 pt-4 sm:px-5">
+        {revealOverlay}
+
+        {/* Assigned Group Card */}
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center text-white"
+          className="rounded-3xl border-2 p-6 text-white shadow-lg"
           style={{
-            background: `linear-gradient(155deg, ${theme.hex}, ${theme.hexDark})`,
+            borderColor: theme.hex,
+            background: `linear-gradient(135deg, ${theme.hex}, ${theme.hexDark})`,
           }}
         >
-          <div className="animate-pop-reveal max-w-md space-y-4">
-            <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-white/20 text-5xl font-black shadow-xl ring-4 ring-white/40">
-              {groupNum}
-            </div>
-            <p className="text-xl font-black text-white/95">
-              {t.revealOverlay.hi} {me.name}!
-            </p>
-            <h2 className="text-3xl font-black tracking-tight">
-              {t.revealOverlay.youAreIn} {groupNum} · {phil.name}
-            </h2>
-            <p className="text-sm font-bold text-white/85">
-              {t.revealOverlay.enteringWorkspace}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setRevealOpen(false);
-                onClearInitialReveal();
-              }}
-              className="mt-2 min-h-[48px] rounded-2xl bg-white px-6 text-sm font-black text-slate-900 shadow-lg"
-            >
-              {t.revealOverlay.continueNow}
-            </button>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider">
+              <Sparkles className="h-3.5 w-3.5" />
+              {t.studentShell.groupLabel} {groupNum}
+            </span>
+            <span className="rounded-full bg-black/20 px-3 py-1 font-mono text-xs font-black">
+              {totalJoined} / {room.expectedStudents} {t.lobby.joinedSuffix}
+            </span>
           </div>
+
+          <h1 className="mt-3 text-3xl font-black tracking-tight">
+            {t.revealOverlay.hi} {me.name}!
+          </h1>
+          <p className="text-lg font-extrabold text-white/95">
+            {t.revealOverlay.youAreIn} {groupNum} · {phil.name}
+          </p>
+          <p className="mt-3 rounded-2xl bg-black/20 p-3.5 text-sm font-medium text-white">
+            {phil.tagline}
+          </p>
+        </div>
+
+        {/* Friendly Waiting Animation + Counter */}
+        <div className="mt-4 rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto flex items-center justify-center gap-2">
+            <span className="h-3 w-3 animate-bounce rounded-full bg-indigo-500" />
+            <span
+              className="h-3 w-3 animate-bounce rounded-full bg-emerald-500"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="h-3 w-3 animate-bounce rounded-full bg-amber-500"
+              style={{ animationDelay: '300ms' }}
+            />
+          </div>
+          <h2 className="mt-3 text-lg font-black text-slate-900 dark:text-white">
+            {t.lobby.waitingTitle}
+          </h2>
+          <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.lobby.waitingSubtitle}
+          </p>
+          <p className="mt-2 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+            {t.lobby.incompleteOkNote}
+          </p>
+
+          {/* Teammates already in this group */}
+          <div className="mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800">
+            <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="h-4 w-4" />
+                {t.lobby.teammatesHeading}
+              </span>
+              <span>{members.length}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {members.map((m) => (
+                <span
+                  key={m.id}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
+                    m.id === me.id
+                      ? 'text-white shadow-sm'
+                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                  style={m.id === me.id ? { backgroundColor: theme.hex } : undefined}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      m.connected ? 'bg-emerald-400' : 'bg-slate-400'
+                    }`}
+                  />
+                  {m.name}
+                  {m.id === me.id ? ' (you)' : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-xl px-3 pb-16 pt-3 sm:px-5">
+      <FloatingReactions events={reactions} />
+      {revealOverlay}
+
+      {/* Late Joiner Banner */}
+      {lateBannerVisible && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-extrabold text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+          <span>{t.studentShell.lateJoinBanner}</span>
+          <button
+            type="button"
+            onClick={() => setLateBannerVisible(false)}
+            className="rounded-lg bg-white/70 px-2 py-1 text-[11px] font-black text-indigo-800 dark:bg-slate-800 dark:text-indigo-200"
+          >
+            OK
+          </button>
         </div>
       )}
 
-      {/* Persistent Group Top Bar (Color, Number, Name, Member Names, Progress, Timer) */}
+      {/* Clear Top Stepper: 1 Read -> 2 Decide -> 3 Build -> 4 Share -> 5 Exit */}
+      <nav
+        aria-label="Step-by-step guide"
+        className="mb-3 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {STAGE_ORDER.map((stageId) => {
+            const isCurrent = stageId === activeTab;
+            const isDone = stepDoneMap[stageId];
+            return (
+              <button
+                key={stageId}
+                type="button"
+                onClick={() => {
+                  setActiveTab(stageId);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl px-1 text-[11px] font-extrabold transition-all active:scale-95 ${
+                  isCurrent
+                    ? 'text-white shadow-sm'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-200'
+                }`}
+                style={isCurrent ? { backgroundColor: theme.hex } : undefined}
+              >
+                <div className="flex items-center gap-0.5">
+                  <span className="font-mono">{t.stages[stageId].num}</span>
+                  {isDone && (
+                    <CheckCircle2
+                      className={`h-3 w-3 ${isCurrent ? 'text-white' : 'text-emerald-500'}`}
+                    />
+                  )}
+                </div>
+                <span className="max-w-full truncate">{t.stages[stageId].short}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Persistent Group Header + Synced 10-Min Timer */}
       <div
-        className="mb-4 rounded-3xl border-2 bg-white p-4 shadow-sm dark:bg-slate-900"
+        className="mb-3 rounded-3xl border-2 bg-white p-4 shadow-sm dark:bg-slate-900"
         style={{ borderColor: theme.hex }}
       >
         <div className="flex items-start justify-between gap-3">
@@ -149,7 +341,6 @@ export function StudentView({
               </button>
             </div>
 
-            {/* Member Names */}
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                 {t.studentShell.membersLabel}:
@@ -184,40 +375,73 @@ export function StudentView({
         </div>
 
         {/* Group Progress Bar */}
-        <div className="mt-3 space-y-1 border-t border-slate-100 pt-3 dark:border-slate-800">
+        <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
           <div className="flex items-center justify-between text-[11px] font-extrabold">
             <span className="text-slate-500 dark:text-slate-400">
               {t.studentShell.progressLabel}: {progress.completedSteps}/{progress.totalSteps}
             </span>
             <span style={{ color: theme.hex }}>{progress.percent}%</span>
           </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
             <div
               className="h-full rounded-full transition-all duration-300"
               style={{ width: `${progress.percent}%`, backgroundColor: theme.hex }}
             />
           </div>
         </div>
+      </div>
 
-        <div className="mt-2.5">
-          <h1 className="text-base font-black tracking-tight text-slate-900 dark:text-white">
+      {/* Session Paused / Ended Banner */}
+      {room.sessionEnded ? (
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-extrabold text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
+          <Clock className="h-4 w-4 shrink-0" />
+          <span>{t.studentShell.sessionEndedBanner}</span>
+        </div>
+      ) : room.sessionPaused ? (
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-extrabold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+          <PauseCircle className="h-4 w-4 shrink-0" />
+          <span>{t.studentShell.sessionPausedBanner}</span>
+        </div>
+      ) : null}
+
+      {/* Step Guide Card: What to do (1 sentence), Time left, "How it works" example */}
+      <div className="mb-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
             {stageMeta.title}
           </h1>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {stageMeta.prompt}
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              Pace: {stageMeta.suggestedTime}
+            </span>
+            <span
+              className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-black text-white"
+              style={{ backgroundColor: theme.hex }}
+            >
+              {t.studentShell.timeLeftLabel}: {timeLeftFormatted}
+            </span>
+          </div>
+        </div>
+
+        <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+          {stageMeta.whatToDo}
+        </p>
+
+        <div className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-900/50 dark:bg-amber-950/25">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-900 dark:text-amber-200">
+              <Lightbulb className="h-3.5 w-3.5" />
+              {t.studentShell.howItWorksLabel}
+            </span>
+            <InterpretationBadge />
+          </div>
+          <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-950 dark:text-amber-100">
+            {stageMeta.howItWorksExample}
           </p>
         </div>
       </div>
 
-      {/* Non-blocking Session Paused Banner */}
-      {room.sessionPaused && (
-        <div className="mb-4 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-extrabold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-          <PauseCircle className="h-4 w-4 shrink-0" />
-          <span>{t.studentShell.sessionPausedBanner}</span>
-        </div>
-      )}
-
-      {/* Open-Access Task Steps (No Teacher Locking!) */}
+      {/* Step Screen Content */}
       {activeTab === 'read' && (
         <Stage2Read
           me={me}
@@ -306,47 +530,26 @@ export function StudentView({
         />
       )}
 
+      {/* Big "Done" Button to Advance Step-by-Step */}
+      {nextStageId && (
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic(22);
+            setActiveTab(nextStageId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="mt-5 inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-lg transition-transform active:scale-[0.98]"
+          style={{ backgroundColor: theme.hex }}
+        >
+          <span>{stageMeta.doneButton}</span>
+          <ArrowRight className="h-5 w-5" />
+        </button>
+      )}
+
       <p className="mt-6 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
         {t.app.attribution}
       </p>
-
-      {/* One-handed Bottom 5-Step Bar (Free Navigation — Never Locked) */}
-      <nav
-        aria-label="Group tasks"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/95"
-      >
-        <div className="mx-auto grid max-w-xl grid-cols-5 gap-1.5">
-          {STAGE_ORDER.map((stageId) => {
-            const isCurrent = stageId === activeTab;
-            const isDone = stepDoneMap[stageId];
-            return (
-              <button
-                key={stageId}
-                type="button"
-                onClick={() => setActiveTab(stageId)}
-                className={`relative flex min-h-[50px] flex-col items-center justify-center rounded-xl px-1 text-[11px] font-extrabold transition-all active:scale-95 ${
-                  isCurrent
-                    ? 'text-white shadow-sm'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
-                }`}
-                style={isCurrent ? { backgroundColor: theme.hex } : undefined}
-              >
-                <div className="flex items-center gap-1">
-                  <span className="font-mono text-xs">{t.stages[stageId].num}</span>
-                  {isDone && (
-                    <CheckCircle2
-                      className={`h-3.5 w-3.5 ${
-                        isCurrent ? 'text-white' : 'text-emerald-500'
-                      }`}
-                    />
-                  )}
-                </div>
-                <span className="mt-0.5 truncate max-w-full">{t.stages[stageId].short}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   PHILOSOPHY_ORDER,
   REACTION_COOLDOWN_MS,
+  SESSION_TOTAL_DURATION_MS,
   STAGE_DEFAULT_DURATION_MS,
   STAGE_ORDER,
   calculateQuickFirePoints,
@@ -121,7 +122,9 @@ export class RoomManager {
           hostSecret: r.hostSecret,
           studentTokens: r.studentTokens,
         }));
-        fs.writeFileSync(this.persistPath, JSON.stringify(serialized, null, 2), 'utf-8');
+        const tmpPath = `${this.persistPath}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(serialized, null, 2), 'utf-8');
+        fs.renameSync(tmpPath, this.persistPath);
       } catch {
         // Non-fatal persistence error
       }
@@ -245,6 +248,7 @@ export class RoomManager {
       name: cleanName,
       groupId,
       joinedAt: nowMs,
+      joinedLate: room.state.started,
       connected: true,
       disconnectedAt: null,
       cardsFlippedCount: 0,
@@ -299,19 +303,37 @@ export class RoomManager {
         return { ok: true, broadcastState: true };
       }
 
+      case 'TEACHER_START_SESSION': {
+        state.started = true;
+        state.sessionEnded = false;
+        state.sessionPaused = false;
+        state.stage = 'read';
+        state.timer = {
+          status: 'running',
+          durationMs: SESSION_TOTAL_DURATION_MS,
+          remainingMsAtPause: SESSION_TOTAL_DURATION_MS,
+          endsAtServerMs: nowMs + SESSION_TOTAL_DURATION_MS,
+        };
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'TEACHER_END_SESSION': {
+        state.sessionEnded = true;
+        state.stage = 'exit';
+        state.timer.status = 'ended';
+        state.timer.remainingMsAtPause = 0;
+        state.timer.endsAtServerMs = null;
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
       case 'TEACHER_SET_STAGE': {
         const nextStage = String(payload.stage ?? '') as StageId;
         if (!STAGE_ORDER.includes(nextStage)) {
           return { ok: false, error: 'INVALID_STAGE' };
         }
         state.stage = nextStage;
-        const defaultDuration = STAGE_DEFAULT_DURATION_MS[nextStage];
-        state.timer = {
-          status: 'idle',
-          durationMs: defaultDuration,
-          remainingMsAtPause: defaultDuration,
-          endsAtServerMs: null,
-        };
         if (nextStage === 'share' && !state.activePresenterGroupId) {
           state.activePresenterGroupId = 'essentialism';
         }
@@ -411,7 +433,7 @@ export class RoomManager {
           timer.remainingMsAtPause = 0;
           timer.endsAtServerMs = null;
         } else if (command === 'reset') {
-          const def = STAGE_DEFAULT_DURATION_MS[state.stage];
+          const def = state.started ? SESSION_TOTAL_DURATION_MS : STAGE_DEFAULT_DURATION_MS[state.stage];
           state.timer = {
             status: 'idle',
             durationMs: def,
@@ -622,7 +644,7 @@ export class RoomManager {
       }
 
       case 'GROUP_UPDATE_DECIDE': {
-        const writerId = getGroupWriterId(state, student.groupId, 'decide');
+        const writerId = getGroupWriterId(state, student.groupId, 'decide', nowMs);
         if (writerId && writerId !== student.id) {
           return { ok: false, error: 'NOT_WRITER' };
         }
@@ -697,7 +719,7 @@ export class RoomManager {
       }
 
       case 'GROUP_UPDATE_BUILD': {
-        const writerId = getGroupWriterId(state, student.groupId, 'build');
+        const writerId = getGroupWriterId(state, student.groupId, 'build', nowMs);
         if (writerId && writerId !== student.id) {
           return { ok: false, error: 'NOT_WRITER' };
         }

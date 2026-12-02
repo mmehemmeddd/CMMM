@@ -223,7 +223,8 @@ export function useRoomConnection({
         setConnectionStatus(
           typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'reconnecting'
         );
-        const delay = Math.min(8000, 800 * Math.pow(1.5, attempt));
+        const jitter = Math.round(Math.random() * 700);
+        const delay = Math.min(8000, 700 * Math.pow(1.5, attempt)) + jitter;
         attempt += 1;
         reconnectTimer = window.setTimeout(connect, delay);
       };
@@ -247,12 +248,37 @@ export function useRoomConnection({
     window.addEventListener('offline', handleOffline);
     connect();
 
+    // HTTP polling fallback whenever WebSocket is unavailable (e.g. strict campus Wi-Fi)
+    const fallbackPollTimer = window.setInterval(async () => {
+      if (disposed) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
+      try {
+        const headers: Record<string, string> = {};
+        if (role === 'host' && hostSecret) headers['x-host-secret'] = hostSecret;
+        if (role === 'student' && studentId) headers['x-student-id'] = studentId;
+        const res = await fetch(`/api/rooms/${roomCode}`, { headers });
+        if (!res.ok) return;
+        const data = (await res.json()) as { room?: RoomState; serverNow?: number };
+        if (data.room) {
+          setRoom(data.room);
+          saveCachedRoom(roomCode, data.room);
+        }
+        if (typeof data.serverNow === 'number') {
+          setClockOffsetMs(data.serverNow - Date.now());
+        }
+      } catch {
+        // Ignore poll failure
+      }
+    }, 2500);
+
     return () => {
       disposed = true;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (pingTimer) window.clearInterval(pingTimer);
+      window.clearInterval(fallbackPollTimer);
       wsRef.current?.close();
     };
   }, [roomCode, role, studentId, hostSecret, flushQueue, updateQueue]);

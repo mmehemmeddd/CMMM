@@ -70,12 +70,14 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
   },
 };
 
+export const SESSION_TOTAL_DURATION_MS = 600_000; // 10 minutes
+
 export const STAGE_DEFAULT_DURATION_MS: Record<StageId, number> = {
-  read: 240_000,
-  decide: 240_000,
-  build: 300_000,
-  share: 60_000,
-  exit: 180_000,
+  read: 120_000,   // 2 min
+  decide: 120_000, // 2 min
+  build: 180_000,  // 3 min
+  share: 120_000,  // 2 min
+  exit: 60_000,    // 1 min
 };
 
 export const QUICK_FIRE_DURATION_MS = 10_000;
@@ -102,24 +104,46 @@ export function getGroupMembers(
     .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
 }
 
+export function isStudentAvailableAsWriter(
+  student: Student | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!student) return false;
+  if (student.connected) return true;
+  if (student.disconnectedAt === null) return true;
+  return nowMs - student.disconnectedAt < WRITER_TAKEOVER_MS;
+}
+
 /**
- * Deterministic rotating Writer per step, respecting any offline takeover override.
+ * Deterministic rotating Writer per step.
+ * Automatically skips members who have been offline for >= 30 seconds.
  */
 export function getGroupWriterId(
   room: RoomState,
   groupId: PhilosophyId,
-  stageId: 'decide' | 'build'
+  stageId: 'decide' | 'build',
+  nowMs: number = Date.now()
 ): string | null {
   const members = getGroupMembers(room.students, groupId);
   if (members.length === 0) return null;
 
   const overrideId = room.groups[groupId]?.writerOverrides?.[stageId];
-  if (overrideId && members.some((m) => m.id === overrideId)) {
-    return overrideId;
+  if (overrideId) {
+    const overrideMember = members.find((m) => m.id === overrideId);
+    if (overrideMember && isStudentAvailableAsWriter(overrideMember, nowMs)) {
+      return overrideMember.id;
+    }
   }
 
-  const idx = Math.max(0, getStageIndex(stageId));
-  return members[idx % members.length].id;
+  const baseIdx = Math.max(0, getStageIndex(stageId)) % members.length;
+  for (let offset = 0; offset < members.length; offset++) {
+    const candidate = members[(baseIdx + offset) % members.length];
+    if (isStudentAvailableAsWriter(candidate, nowMs)) {
+      return candidate.id;
+    }
+  }
+
+  return members[baseIdx].id;
 }
 
 export function canTakeOverWriter(
@@ -312,12 +336,14 @@ export function createInitialRoomState(
     code,
     createdAt: nowMs,
     expectedStudents,
+    started: false,
+    sessionEnded: false,
     stage: 'read',
     sessionPaused: false,
     timer: {
       status: 'idle',
-      durationMs: STAGE_DEFAULT_DURATION_MS.read,
-      remainingMsAtPause: STAGE_DEFAULT_DURATION_MS.read,
+      durationMs: SESSION_TOTAL_DURATION_MS,
+      remainingMsAtPause: SESSION_TOTAL_DURATION_MS,
       endsAtServerMs: null,
     },
     students: {},

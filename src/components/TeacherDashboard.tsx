@@ -171,14 +171,31 @@ export function TeacherDashboard({
       {/* Top Host Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div>
-          <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-            {t.teacher.dashboardTitle}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              {t.teacher.dashboardTitle}
+            </span>
+            {room.sessionEnded ? (
+              <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-black text-rose-800 dark:bg-rose-950 dark:text-rose-200">
+                {t.teacher.sessionEndedBadge}
+              </span>
+            ) : room.started ? (
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-black text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                {t.teacher.sessionLiveBadge}
+              </span>
+            ) : (
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-black text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                Lobby · Waiting to Start
+              </span>
+            )}
+          </div>
           <h1 className="text-xl font-black text-slate-900 dark:text-white">
-            {t.stages[room.stage].title}
+            {room.started ? t.stages[room.stage].title : `${students.length} / ${room.expectedStudents} ${t.teacher.joinedLabel}`}
           </h1>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {t.stages[room.stage].prompt}
+            {room.started
+              ? t.stages[room.stage].prompt
+              : 'Press Start Group Work whenever you are ready—incomplete groups still start together.'}
           </p>
         </div>
 
@@ -296,7 +313,7 @@ export function TeacherDashboard({
               )}
             </div>
 
-            {/* Circular Timer + Session Pause Controls */}
+            {/* Circular Timer + Start Group Work / Session Pause Controls */}
             <div className="flex flex-col items-center justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row lg:col-span-5 dark:border-slate-800 dark:bg-slate-900">
               <CircularTimer
                 timer={room.timer}
@@ -305,7 +322,16 @@ export function TeacherDashboard({
               />
 
               <div className="grid w-full flex-1 grid-cols-2 gap-2">
-                {room.timer.status === 'running' ? (
+                {!room.started ? (
+                  <button
+                    type="button"
+                    onClick={() => onAction('TEACHER_START_SESSION')}
+                    className="col-span-2 inline-flex min-h-[56px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 text-base font-black text-white shadow-lg hover:opacity-95 active:scale-[0.98]"
+                  >
+                    <Play className="h-5 w-5" />
+                    {t.teacher.startGroupWork}
+                  </button>
+                ) : room.timer.status === 'running' ? (
                   <button
                     type="button"
                     onClick={() => onAction('TEACHER_TIMER_CONTROL', { command: 'pause' })}
@@ -340,11 +366,11 @@ export function TeacherDashboard({
 
                 <button
                   type="button"
-                  onClick={() => onAction('TEACHER_TIMER_CONTROL', { command: 'end_early' })}
+                  onClick={() => onAction('TEACHER_END_SESSION')}
                   className="inline-flex min-h-[48px] items-center justify-center gap-1 rounded-2xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-300"
                 >
                   <Square className="h-3.5 w-3.5" />
-                  {t.timer.endEarly}
+                  {t.teacher.endSessionButton}
                 </button>
 
                 <button
