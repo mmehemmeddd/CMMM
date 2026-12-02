@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Presentation, Sparkles, UserPlus } from 'lucide-react';
+import { CheckCircle2, Clock, Presentation, Sparkles, UserPlus } from 'lucide-react';
 import { PHILOSOPHY_ORDER, PHILOSOPHY_THEMES } from '../shared/logic';
 import type { ReactionEvent, RoomState } from '../shared/types';
 import { StudentView } from './components/StudentView';
@@ -204,7 +204,7 @@ export function App() {
     setInstallEvent(null);
   };
 
-  // URL ?join=XXXX parameter
+  // Optional ?join=XXXX parameter from QR link
   const initialJoinCode = (() => {
     if (typeof window === 'undefined') return '';
     const params = new URLSearchParams(window.location.search);
@@ -213,7 +213,6 @@ export function App() {
 
   const [session, setSession] = useState<StoredSession | null>(() => {
     const saved = loadSession();
-    // If user scanned a different room QR code, show landing with that code pre-filled
     if (initialJoinCode && saved && saved.roomCode !== initialJoinCode) {
       return null;
     }
@@ -221,19 +220,46 @@ export function App() {
   });
   const [initialRoom, setInitialRoom] = useState<RoomState | null>(null);
 
-  const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [displayName, setDisplayName] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [activeInfo, setActiveInfo] = useState<{
+    active: boolean;
+    roomCode: string | null;
+    joinedCount: number;
+    expectedStudents: number;
+  } | null>(null);
+
+  // Poll active room availability while on landing screen
+  useEffect(() => {
+    if (session) return;
+    let cancelled = false;
+    const checkActive = async () => {
+      try {
+        const res = await fetch('/api/active-room');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          active: boolean;
+          roomCode: string | null;
+          joinedCount: number;
+          expectedStudents: number;
+        };
+        if (!cancelled) setActiveInfo(data);
+      } catch {
+        // Ignore offline/network check failure
+      }
+    };
+    void checkActive();
+    const id = window.setInterval(checkActive, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [session]);
 
   const handleStudentJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const code = joinCode.trim().toUpperCase();
     const name = displayName.trim();
-    if (code.length !== 4) {
-      setErrorMsg(t.landing.errorInvalidCode);
-      return;
-    }
     if (!name) {
       setErrorMsg(t.landing.errorMissingName);
       return;
@@ -243,18 +269,27 @@ export function App() {
     setErrorMsg(null);
     try {
       const prev = loadSession();
+      const targetEndpoint = initialJoinCode
+        ? `/api/rooms/${initialJoinCode}/join`
+        : '/api/join';
       const existingId =
-        prev?.role === 'student' && prev.roomCode === code ? prev.studentId : undefined;
-      const res = await fetch(`/api/rooms/${code}/join`, {
+        prev?.role === 'student' &&
+        (!initialJoinCode || prev.roomCode === initialJoinCode)
+          ? prev.studentId
+          : undefined;
+
+      const res = await fetch(targetEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, studentId: existingId }),
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setErrorMsg(
-          data.error === 'ROOM_NOT_FOUND' ? t.landing.errorRoomNotFound : t.landing.errorInvalidCode
-        );
+        if (data.error === 'NO_ACTIVE_ROOM') {
+          setErrorMsg(t.landing.errorNoActiveRoom);
+        } else {
+          setErrorMsg(t.landing.errorRoomNotFound);
+        }
         return;
       }
       const data = (await res.json()) as { room: RoomState; studentId: string };
@@ -367,7 +402,7 @@ export function App() {
         )}
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {/* Student Join Card */}
+          {/* Student Join Card — Name Only! */}
           <form
             onSubmit={handleStudentJoin}
             className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -383,52 +418,48 @@ export function App() {
                 {t.landing.studentCardDesc}
               </p>
 
-              <div className="mt-4 space-y-3">
-                <div>
-                  <label
-                    htmlFor="join-code"
-                    className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                  >
-                    {t.landing.roomCodeLabel}
-                  </label>
-                  <input
-                    id="join-code"
-                    type="text"
-                    maxLength={4}
-                    autoCapitalize="characters"
-                    value={joinCode}
-                    onChange={(e) =>
-                      setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))
-                    }
-                    placeholder={t.landing.roomCodePlaceholder}
-                    className="mt-1 min-h-[54px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 text-center font-mono text-2xl font-black tracking-[0.25em] text-slate-900 uppercase focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
-                </div>
+              {/* Live classroom status pill */}
+              <div className="mt-3">
+                {activeInfo?.active || initialJoinCode ? (
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {t.landing.liveRoomReady}{' '}
+                    {activeInfo?.active
+                      ? `(${activeInfo.joinedCount}/${activeInfo.expectedStudents})`
+                      : ''}
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                    <Clock className="h-3.5 w-3.5" />
+                    {t.landing.waitingRoomOpen}
+                  </div>
+                )}
+              </div>
 
-                <div>
-                  <label
-                    htmlFor="display-name"
-                    className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                  >
-                    {t.landing.displayNameLabel}
-                  </label>
-                  <input
-                    id="display-name"
-                    type="text"
-                    maxLength={32}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={t.landing.displayNamePlaceholder}
-                    className="mt-1 min-h-[52px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 text-base font-bold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  />
-                </div>
+              <div className="mt-4">
+                <label
+                  htmlFor="display-name"
+                  className="block text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  {t.landing.displayNameLabel}
+                </label>
+                <input
+                  id="display-name"
+                  type="text"
+                  maxLength={32}
+                  autoFocus
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder={t.landing.displayNamePlaceholder}
+                  className="mt-1.5 min-h-[56px] w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 text-lg font-bold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
               </div>
             </div>
 
             <button
               type="submit"
               disabled={busy}
-              className="mt-5 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-base font-black text-white shadow-md hover:bg-indigo-500 active:scale-98 disabled:opacity-50"
+              className="mt-5 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-base font-black text-white shadow-md hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50"
             >
               <Sparkles className="h-5 w-5" />
               {t.landing.joinButton}
@@ -460,7 +491,7 @@ export function App() {
               type="button"
               disabled={busy}
               onClick={handleCreateRoom}
-              className="mt-5 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-base font-black text-white shadow-md hover:bg-emerald-500 active:scale-98 disabled:opacity-50"
+              className="mt-5 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-5 text-base font-black text-white shadow-md hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-50"
             >
               <Presentation className="h-5 w-5" />
               {t.landing.createRoomButton}

@@ -55,6 +55,32 @@ export function createAppServer(persistPath?: string | null) {
     res.json({ ok: true, serverNow: Date.now() });
   });
 
+  app.get('/api/active-room', (_req, res) => {
+    const active = roomManager.getActiveRoom();
+    res.json({
+      active: Boolean(active),
+      roomCode: active?.state.code ?? null,
+      joinedCount: active ? Object.keys(active.state.students).length : 0,
+      expectedStudents: active?.state.expectedStudents ?? 25,
+    });
+  });
+
+  app.post('/api/join', (req, res) => {
+    const { name, studentId } = req.body as { name?: string; studentId?: string };
+    const result = roomManager.joinActiveStudent(name ?? '', studentId);
+    if (!result.ok) {
+      const status = result.error === 'NO_ACTIVE_ROOM' ? 404 : 400;
+      res.status(status).json({ error: result.error });
+      return;
+    }
+    broadcastRoom(result.state.code);
+    res.json({
+      room: sanitizeRoomForStudent(result.state, result.studentId),
+      studentId: result.studentId,
+      serverNow: Date.now(),
+    });
+  });
+
   app.post('/api/rooms', (_req, res) => {
     const { state, hostSecret } = roomManager.createRoom();
     res.status(201).json({

@@ -187,9 +187,13 @@ export function calculateQuickFirePoints(
 }
 
 /**
- * Assigns a late-joining student to whichever of the 5 groups currently has the fewest members.
+ * Assigns a joining student randomly among whichever of the 5 groups
+ * currently have the fewest members (keeps all 5 groups balanced).
  */
-export function pickBalancedGroup(students: Record<string, Student>): PhilosophyId {
+export function pickBalancedGroup(
+  students: Record<string, Student>,
+  randomIntFn: (maxExclusive: number) => number = (max) => Math.floor(Math.random() * max)
+): PhilosophyId {
   const counts: Record<PhilosophyId, number> = {
     essentialism: 0,
     progressivism: 0,
@@ -205,14 +209,17 @@ export function pickBalancedGroup(students: Record<string, Student>): Philosophy
   }
 
   let minCount = Infinity;
-  let winner: PhilosophyId = PHILOSOPHY_ORDER[0];
+  let tied: PhilosophyId[] = [];
   for (const id of PHILOSOPHY_ORDER) {
     if (counts[id] < minCount) {
       minCount = counts[id];
-      winner = id;
+      tied = [id];
+    } else if (counts[id] === minCount) {
+      tied.push(id);
     }
   }
-  return winner;
+
+  return tied[randomIntFn(tied.length)];
 }
 
 /**

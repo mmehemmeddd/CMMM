@@ -69,6 +69,7 @@ export function sanitizeRoomForStudent(state: RoomState, viewerStudentId?: strin
 
 export class RoomManager {
   private rooms = new Map<string, StoredRoom>();
+  private activeRoomCode: string | null = null;
   private persistPath: string | null;
   private persistTimer: NodeJS.Timeout | null = null;
 
@@ -82,6 +83,7 @@ export class RoomManager {
     try {
       const raw = fs.readFileSync(this.persistPath, 'utf-8');
       const parsed = JSON.parse(raw) as Array<{ state: RoomState; hostSecret: string }>;
+      let latestCreatedAt = -1;
       for (const item of parsed) {
         if (item?.state?.code && item.hostSecret) {
           this.rooms.set(item.state.code, {
@@ -90,6 +92,10 @@ export class RoomManager {
             lastReactionByStudent: {},
             processedActionIds: new Set(),
           });
+          if (item.state.createdAt > latestCreatedAt) {
+            latestCreatedAt = item.state.createdAt;
+            this.activeRoomCode = item.state.code;
+          }
         }
       }
     } catch {
@@ -131,18 +137,35 @@ export class RoomManager {
     const code = this.generateCode();
     const hostSecret = crypto.randomUUID();
     const state = createInitialRoomState(code, nowMs);
+    state.groupsDrawn = true;
     this.rooms.set(code, {
       state,
       hostSecret,
       lastReactionByStudent: {},
       processedActionIds: new Set(),
     });
+    this.activeRoomCode = code;
     this.schedulePersist();
     return { state, hostSecret };
   }
 
   getRoom(code: string): StoredRoom | undefined {
     return this.rooms.get(code.trim().toUpperCase());
+  }
+
+  getActiveRoom(): StoredRoom | undefined {
+    if (!this.activeRoomCode) return undefined;
+    return this.rooms.get(this.activeRoomCode);
+  }
+
+  joinActiveStudent(
+    rawName: string,
+    existingStudentId?: string,
+    nowMs: number = Date.now()
+  ): { ok: true; state: RoomState; studentId: string } | { ok: false; error: string } {
+    const active = this.getActiveRoom();
+    if (!active) return { ok: false, error: 'NO_ACTIVE_ROOM' };
+    return this.joinStudent(active.state.code, rawName, existingStudentId, nowMs);
   }
 
   verifyHost(code: string, hostSecret?: string): boolean {
@@ -187,9 +210,9 @@ export class RoomManager {
       return { ok: true, state: room.state, studentId: matchedByName.id };
     }
 
-    // 3. New student: no group in Lobby until Draw; auto-placed in smallest group if drawn
+    // 3. New student: randomly assigned to one of the 5 balanced groups immediately
     const studentId = existingStudentId || crypto.randomUUID();
-    const groupId = room.state.groupsDrawn ? pickBalancedGroup(room.state.students) : null;
+    const groupId = pickBalancedGroup(room.state.students, (max) => crypto.randomInt(0, max));
     room.state.students[studentId] = {
       id: studentId,
       name: cleanName,

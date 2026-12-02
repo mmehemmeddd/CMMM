@@ -11,28 +11,20 @@ import { createAppServer } from '../server/index.js';
 import { en } from '../src/i18n/en.js';
 
 describe('Philosophy Lab RoomManager & Logic', () => {
-  it('keeps lobby students unassigned until server-side Draw Groups splits 25 evenly, allows 1 re-draw, and restores same-name joins', () => {
+  it('randomly assigns 25 joining students evenly across 5 groups, allows 1 re-shuffle, and restores same-name joins', () => {
     const manager = new RoomManager(null);
     const { state, hostSecret } = manager.createRoom(1_000);
     expect(state.code).toMatch(/^[A-Z]{4}$/);
 
     const ids: string[] = [];
     for (let i = 1; i <= 25; i++) {
-      const res = manager.joinStudent(state.code, `Student ${i}`, undefined, 1_000 + i);
+      const res = manager.joinActiveStudent(`Student ${i}`, undefined, 1_000 + i);
       expect(res.ok).toBe(true);
       if (res.ok) {
-        expect(state.students[res.studentId].groupId).toBeNull();
+        expect(state.students[res.studentId].groupId).not.toBeNull();
         ids.push(res.studentId);
       }
     }
-
-    // Teacher triggers server-side Draw Groups -> moves to Stage 0.5 ('move') with 90s countdown
-    const draw1 = manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 5_000);
-    expect(draw1.ok).toBe(true);
-    expect(state.groupsDrawn).toBe(true);
-    expect(state.stage).toBe('move');
-    expect(state.timer.status).toBe('running');
-    expect(state.timer.durationMs).toBe(90_000);
 
     const counts = Object.fromEntries(PHILOSOPHY_ORDER.map((id) => [id, 0]));
     for (const s of Object.values(state.students)) {
@@ -45,14 +37,14 @@ describe('Philosophy Lab RoomManager & Logic', () => {
 
     // Reopen on another device with same name (case-insensitive) -> restores exact studentId & group
     const originalGroup = state.students[ids[0]].groupId;
-    const rejoin = manager.joinStudent(state.code, 'student 1', undefined, 6_000);
+    const rejoin = manager.joinActiveStudent('student 1', undefined, 6_000);
     expect(rejoin.ok).toBe(true);
     if (rejoin.ok) {
       expect(rejoin.studentId).toBe(ids[0]);
       expect(state.students[rejoin.studentId].groupId).toBe(originalGroup);
     }
 
-    // Teacher can re-draw ONCE, then blocked on 2nd re-draw
+    // Teacher can re-shuffle ONCE, then blocked on 2nd re-shuffle
     const redraw1 = manager.handleTeacherAction(state.code, hostSecret, 'TEACHER_DRAW_GROUPS', {}, 7_000);
     expect(redraw1.ok).toBe(true);
     expect(state.redrawCount).toBe(1);
@@ -348,13 +340,21 @@ describe('Philosophy Lab RoomManager & Logic', () => {
         hostSecret: string;
       };
 
-      const joinRes = await fetch(`${baseUrl}/api/rooms/${created.room.code}/join`, {
+      const activeRes = await fetch(`${baseUrl}/api/active-room`);
+      expect(activeRes.status).toBe(200);
+      const activeInfo = (await activeRes.json()) as { active: boolean; roomCode: string };
+      expect(activeInfo.active).toBe(true);
+      expect(activeInfo.roomCode).toBe(created.room.code);
+
+      // Student joins with ONLY a name via /api/join (no room code required)
+      const joinRes = await fetch(`${baseUrl}/api/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: 'Aysel' }),
       });
       expect(joinRes.status).toBe(200);
-      const joined = (await joinRes.json()) as { studentId: string };
+      const joined = (await joinRes.json()) as { studentId: string; room: { students: Record<string, { groupId: string | null }> } };
+      expect(joined.room.students[joined.studentId].groupId).not.toBeNull();
 
       const drawRes = await fetch(`${baseUrl}/api/rooms/${created.room.code}/action`, {
         method: 'POST',
