@@ -1,18 +1,20 @@
 import { useState } from 'react';
 import { ArrowRight, Check, HelpCircle, RotateCw } from 'lucide-react';
 import { PHILOSOPHY_THEMES } from '../../../shared/logic';
-import type { CardCheckStatus, Student } from '../../../shared/types';
+import type { CardCheckStatus, StageId, Student } from '../../../shared/types';
 import { getTranslations } from '../../i18n';
 import { celebrateMilestone, triggerHaptic } from '../../utils/feedback';
 import { InterpretationBadge } from '../InterpretationBadge';
+import { OptionalWhyNote } from '../OptionalWhyNote';
 
 interface Stage2ReadProps {
   me: Student;
   onCardCheck: (cardId: string, status: CardCheckStatus) => void;
+  onSaveNote: (stageId: StageId, text: string) => void;
   onNext: () => void;
 }
 
-export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
+export function Stage2Read({ me, onCardCheck, onSaveNote, onNext }: Stage2ReadProps) {
   const t = getTranslations();
   const phil = t.philosophies[me.groupId];
   const theme = PHILOSOPHY_THEMES[me.groupId];
@@ -37,9 +39,9 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Compact Header + Progress Ring */}
-      <div className="flex items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="min-w-0">
           <p className="text-sm font-black text-slate-900 dark:text-white">
             {phil.name}
@@ -80,38 +82,38 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
       </div>
 
       {/* 3 Tap-to-Flip Cards + Got it / Not sure */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {phil.cards.map((card, idx) => {
           const isFlipped = Boolean(flippedIds[card.id]);
           const check = me.cardChecks[card.id];
           return (
             <div
               key={card.id}
-              className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+              className="rounded-2xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
             >
               <button
                 type="button"
                 onClick={() => toggleCard(card.id)}
                 aria-pressed={isFlipped}
-                className="perspective-1000 block min-h-[124px] w-full text-left focus:outline-none"
+                className="perspective-1000 block w-full text-left focus:outline-none"
               >
                 <div
-                  className={`preserve-3d relative min-h-[124px] w-full transition-transform duration-500 ${
+                  className={`preserve-3d grid w-full transition-transform duration-500 ${
                     isFlipped ? 'rotate-y-180' : ''
                   }`}
                 >
                   {/* Front */}
                   <div
-                    className="backface-hidden absolute inset-0 flex items-center justify-between gap-3 rounded-2xl border-2 bg-slate-50/80 p-4 dark:bg-slate-800/70"
+                    className="backface-hidden col-start-1 row-start-1 flex items-center justify-between gap-3 rounded-xl border-2 bg-slate-50/80 p-3.5 dark:bg-slate-800/70"
                     style={{ borderColor: check ? theme.hex : undefined }}
                   >
                     <div className="flex items-center gap-3">
-                      <span className="text-3xl leading-none">{card.emoji}</span>
+                      <span className="text-2xl leading-none">{card.emoji}</span>
                       <div>
                         <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                           Card {idx + 1}/3
                         </div>
-                        <div className="text-lg font-black text-slate-900 dark:text-white">
+                        <div className="text-base font-black text-slate-900 dark:text-white">
                           {card.title}
                         </div>
                       </div>
@@ -122,9 +124,9 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
                     </div>
                   </div>
 
-                  {/* Back (max 2 short lines) */}
+                  {/* Back */}
                   <div
-                    className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col justify-center rounded-2xl p-4 text-white"
+                    className="backface-hidden rotate-y-180 col-start-1 row-start-1 flex flex-col justify-center rounded-xl p-3.5 text-white"
                     style={{
                       background: `linear-gradient(135deg, ${theme.hex}, ${theme.hexDark})`,
                     }}
@@ -142,11 +144,11 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
               </button>
 
               {/* Quick Check: Got it / Not sure */}
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <div className="mt-2 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => handleCheck(card.id, 'got_it')}
-                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-sm font-black transition-all active:scale-95 ${
+                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl text-sm font-black transition-all active:scale-95 ${
                     check === 'got_it'
                       ? 'bg-emerald-600 text-white shadow-sm'
                       : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -158,7 +160,7 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
                 <button
                   type="button"
                   onClick={() => handleCheck(card.id, 'unsure')}
-                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-sm font-black transition-all active:scale-95 ${
+                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl text-sm font-black transition-all active:scale-95 ${
                     check === 'unsure'
                       ? 'bg-amber-500 text-white shadow-sm'
                       : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -173,13 +175,19 @@ export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
         })}
       </div>
 
+      <OptionalWhyNote
+        stageId="read"
+        initialText={me.stepNotes?.read?.text ?? ''}
+        onSave={onSaveNote}
+      />
+
       <button
         type="button"
         onClick={() => {
           triggerHaptic(20);
           onNext();
         }}
-        className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
+        className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
         style={{ backgroundColor: theme.hex }}
       >
         <span>{t.readStage.nextButton}</span>

@@ -424,7 +424,7 @@ export function App() {
         onInstall={triggerInstall}
       />
 
-      <main className="mx-auto max-w-4xl px-4 pb-16 pt-5 sm:px-6">
+      <main className="mx-auto max-w-4xl px-4 pb-8 pt-4 sm:px-6">
         {/* Compact Hero */}
         <div className="mb-5 rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-800 p-5 text-white shadow-lg">
           <div className="flex flex-wrap items-center gap-1.5">

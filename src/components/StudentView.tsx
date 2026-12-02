@@ -226,10 +226,11 @@ export function StudentView({
       <FloatingReactions events={reactions} />
       {revealOverlay}
 
-      {/* Compact Sticky Top Stepper (sits cleanly below TopBar, zero notch overlap) */}
+      {/* Compact Sticky Top Stepper (sits at top-0 cleanly when scrolled, zero overlap) */}
       <nav
         aria-label="Steps"
-        className="sticky top-[65px] z-30 -mx-3 mb-3 border-b border-slate-200/80 bg-white/95 px-3 py-2 backdrop-blur-md sm:-mx-5 sm:px-5 dark:border-slate-800 dark:bg-slate-950/95"
+        className="sticky top-0 z-30 -mx-3 mb-3 border-b border-slate-200/80 bg-white/95 px-3 py-2 backdrop-blur-md sm:-mx-5 sm:px-5 dark:border-slate-800 dark:bg-slate-950/95"
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
       >
         <div className="flex items-center justify-between gap-1">
           {STAGE_ORDER.map((stageId, idx) => {
@@ -335,6 +336,9 @@ export function StudentView({
           onCardCheck={(cardId: string, status: CardCheckStatus) =>
             onAction('STUDENT_CARD_CHECK', { cardId, status })
           }
+          onSaveNote={(stageId, text) =>
+            onAction('STUDENT_STEP_NOTE', { stageId, text })
+          }
           onNext={() => {
             setActiveTab('decide');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -382,6 +386,9 @@ export function StudentView({
           onQuickFireAnswer={(choice: PhilosophyId) =>
             onAction('STUDENT_QUICKFIRE_ANSWER', { choice })
           }
+          onSaveNote={(stageId, text) =>
+            onAction('STUDENT_STEP_NOTE', { stageId, text })
+          }
           onNextStage={() => {
             setActiveTab('share');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -399,6 +406,9 @@ export function StudentView({
           onSendReaction={(reaction: ReactionType) =>
             onAction('STUDENT_REACTION', { reaction })
           }
+          onSaveNote={(stageId, text) =>
+            onAction('STUDENT_STEP_NOTE', { stageId, text })
+          }
           onNextStage={() => {
             setActiveTab('exit');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -412,6 +422,9 @@ export function StudentView({
           me={me}
           onSubmitExitTicket={(mix, answers) =>
             onAction('STUDENT_SUBMIT_EXIT_TICKET', { mix, answers })
+          }
+          onSaveNote={(stageId, text) =>
+            onAction('STUDENT_STEP_NOTE', { stageId, text })
           }
         />
       )}

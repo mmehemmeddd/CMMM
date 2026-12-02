@@ -238,4 +238,39 @@ describe('Philosophy Lab Closed-Format Engine', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('records timestamps, 80-char optional step notes, mistake choice, and Messi placeholder only', () => {
+    expect(en.landing.displayNamePlaceholder).toBe('e.g. Messi');
+    expect(JSON.stringify(en.decideMoveOptions).toLowerCase()).not.toContain('messi');
+    expect(JSON.stringify(en.readyRules).toLowerCase()).not.toContain('football');
+
+    const manager = new RoomManager(null);
+    const { state } = manager.createRoom(1_000);
+    const joined = manager.joinStudent(state.code, 'MessiFan', undefined, undefined, 2_000);
+    if (!joined.ok) throw new Error('Join failed');
+
+    manager.handleStudentAction(
+      state.code,
+      joined.studentId,
+      'mist-1',
+      'STUDENT_DECIDE_MISTAKE',
+      { choiceId: 'dmk-hint' },
+      3_000
+    );
+    const longNote = 'x'.repeat(120);
+    manager.handleStudentAction(
+      state.code,
+      joined.studentId,
+      'note-1',
+      'STUDENT_STEP_NOTE',
+      { stageId: 'decide', text: longNote },
+      4_000
+    );
+
+    const st = state.students[joined.studentId];
+    expect(st.decideMistakeChoice).toBe('dmk-hint');
+    expect(st.answerTimestamps.decideMistake).toBe(3_000);
+    expect(st.stepNotes.decide?.text).toHaveLength(80);
+    expect(st.stepNotes.decide?.updatedAt).toBe(4_000);
+  });
 });

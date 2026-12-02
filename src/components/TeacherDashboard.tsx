@@ -35,6 +35,7 @@ import { getTranslations } from '../i18n';
 import { CircularTimer } from './CircularTimer';
 import { FloatingReactions } from './FloatingReactions';
 import { QuickFireGame } from './QuickFireGame';
+import { StudentAnswersSection } from './StudentAnswersSection';
 import { TeacherResultsView } from './TeacherResultsView';
 
 interface TeacherDashboardProps {
@@ -59,6 +60,7 @@ export function TeacherDashboard({
   const [qrSvg, setQrSvg] = useState('');
   const [copied, setCopied] = useState(false);
   const [lateStudentName, setLateStudentName] = useState('');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
   const projectorMode = viewMode === 'projector';
 
@@ -95,10 +97,13 @@ export function TeacherDashboard({
       'GroupNumber',
       'Philosophy',
       'CardsChecked',
-      'DecideMove',
-      'DecideDial',
+      'DecideWhoSets',
+      'DecideMistake',
+      'DecideNoisy',
       'BuildRules',
+      'BuildRuleTags',
       'BuildRisk',
+      'RatingsGiven',
       'QuickFireScore',
       'ExitSubmitted',
       'ExitMix_Ess',
@@ -109,28 +114,53 @@ export function TeacherDashboard({
       'ExitQ1',
       'ExitQ2',
       'ExitQ3',
+      'OptionalNotes',
+      'LastTapTime',
     ];
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const optLabel = (qIdx: 0 | 1 | 2, optId?: string) =>
       t.exitQuestions[qIdx].options.find((o) => o.id === optId)?.label ?? '';
 
+    const allRatings = Object.values(room.ratings);
+
     const rows = students.map((s) => {
       const ticket = room.exitTickets[s.id];
       const moveLabel = t.decideMoveOptions.find((m) => m.id === s.decideMoveChoice)?.label ?? '';
+      const mistakeLabel =
+        t.decideMistakeOptions.find((m) => m.id === s.decideMistakeChoice)?.label ?? '';
       const ruleLabels = s.buildRuleChoices
         .map((rid) => t.readyRules.find((r) => r.id === rid)?.text ?? rid)
         .join(' | ');
+      const ruleTags = s.buildRuleChoices
+        .map((rid) => {
+          const tag = s.buildRuleTagVotes[rid];
+          return tag ? t.ruleTags[tag] : '';
+        })
+        .join(' | ');
       const riskLabel = t.readyRisks.find((r) => r.id === s.buildRiskChoice)?.label ?? '';
+      const ratingsStr = allRatings
+        .filter((r) => r.studentId === s.id)
+        .map((r) => `G${getGroupNumber(r.targetGroupId)}:${r.stars}*`)
+        .join(' | ');
+      const notesStr = Object.entries(s.stepNotes ?? {})
+        .filter(([, n]) => Boolean(n?.text))
+        .map(([st, n]) => `${st}: ${n?.text ?? ''}`)
+        .join(' | ');
+      const latestTs = Math.max(0, ...Object.values(s.answerTimestamps ?? {}));
+      const lastTapIso = latestTs > 0 ? new Date(latestTs).toISOString() : '';
 
       return [
         s.name,
         getGroupNumber(s.groupId),
         t.philosophies[s.groupId].shortName,
         Object.keys(s.cardChecks).length,
-        moveLabel,
         s.decideDialChoice ? t.ruleTags[s.decideDialChoice] : '',
+        mistakeLabel,
+        moveLabel,
         ruleLabels,
+        ruleTags,
         riskLabel,
+        ratingsStr,
         s.score,
         s.exitTicketSubmitted ? 'Yes' : 'No',
         ticket?.mix.essentialism ?? '',
@@ -141,6 +171,8 @@ export function TeacherDashboard({
         optLabel(0, ticket?.answers[0]),
         optLabel(1, ticket?.answers[1]),
         optLabel(2, ticket?.answers[2]),
+        notesStr,
+        lastTapIso,
       ]
         .map(esc)
         .join(',');
@@ -470,14 +502,19 @@ export function TeacherDashboard({
                             key={s.id}
                             className="rounded-xl border border-slate-200 bg-white p-2 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900"
                           >
-                            <div className="flex items-center justify-between gap-1 font-bold">
-                              <span className="truncate">{s.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedStudentId(s.id)}
+                              className="flex w-full items-center justify-between gap-1 text-left font-bold hover:text-indigo-600 dark:hover:text-indigo-400"
+                              title="View individual answers"
+                            >
+                              <span className="truncate underline decoration-slate-300 underline-offset-2">{s.name}</span>
                               <span
                                 className={`h-2 w-2 shrink-0 rounded-full ${
                                   s.connected ? 'bg-emerald-500' : 'bg-slate-300'
                                 }`}
                               />
-                            </div>
+                            </button>
                             {!projectorMode && (
                               <div className="mt-1 flex items-center gap-1">
                                 <select
@@ -520,6 +557,15 @@ export function TeacherDashboard({
                 })}
               </div>
             </div>
+
+            {/* Individual Student Answers Live Section (directly visible on Dashboard) */}
+            {!projectorMode && (
+              <StudentAnswersSection
+                room={room}
+                selectedStudentId={selectedStudentId}
+                onSelectStudent={setSelectedStudentId}
+              />
+            )}
 
             {/* Presenter Spotlight on Share Stage */}
             {room.stage === 'share' && (

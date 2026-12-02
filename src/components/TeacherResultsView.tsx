@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Printer, Star, User, X } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import {
   PHILOSOPHY_ORDER,
   PHILOSOPHY_THEMES,
@@ -13,8 +13,9 @@ import {
   getGroupProgress,
   getGroupRuleTagTally,
 } from '../../shared/logic';
-import type { RoomState, StageId, Student } from '../../shared/types';
+import type { RoomState, StageId } from '../../shared/types';
 import { getTranslations } from '../i18n';
+import { StudentAnswersSection, formatAnswerTime } from './StudentAnswersSection';
 
 interface TeacherResultsViewProps {
   room: RoomState;
@@ -22,15 +23,6 @@ interface TeacherResultsViewProps {
 }
 
 type ResultsFilter = 'group' | 'student' | 'step';
-
-function formatTime(ms?: number): string {
-  if (!ms) return '—';
-  return new Date(ms).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
 
 function CompletionRing({ percent, colorHex }: { percent: number; colorHex: string }) {
   const r = 18;
@@ -67,16 +59,11 @@ function CompletionRing({ percent, colorHex }: { percent: number; colorHex: stri
 export function TeacherResultsView({ room, onExportCsv }: TeacherResultsViewProps) {
   const t = getTranslations();
   const [filter, setFilter] = useState<ResultsFilter>('group');
-  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [selectedStep, setSelectedStep] = useState<StageId>('decide');
 
   const students = Object.values(room.students);
   const exitTickets = Object.values(room.exitTickets);
   const ratings = Object.values(room.ratings);
-
-  const selectedStudent: Student | null = selectedStudentId
-    ? room.students[selectedStudentId] ?? null
-    : null;
 
   const countExitOption = (qIdx: 0 | 1 | 2, optId: string) =>
     exitTickets.filter((et) => et.answers[qIdx] === optId).length;
@@ -203,9 +190,7 @@ export function TeacherResultsView({ room, onExportCsv }: TeacherResultsViewProp
                     <p className="mt-1 font-bold text-slate-700 dark:text-slate-200">
                       2. {t.decideStage.q2Title}:{' '}
                       <span className="font-black text-indigo-600 dark:text-indigo-400">
-                        {getMoveLabel(null) && mistakeTally.winner
-                          ? getMistakeLabel(mistakeTally.winner)
-                          : '—'}
+                        {mistakeTally.winner ? getMistakeLabel(mistakeTally.winner) : '—'}
                       </span>
                     </p>
                     <p className="mt-1 font-bold text-slate-700 dark:text-slate-200">
@@ -270,66 +255,8 @@ export function TeacherResultsView({ room, onExportCsv }: TeacherResultsViewProp
         </div>
       )}
 
-      {/* FILTER 2: BY STUDENT (with tap-to-inspect detail view) */}
-      {filter === 'student' && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-bold">Student</th>
-                  <th className="py-2 pr-3 font-bold">Group</th>
-                  <th className="py-2 pr-3 font-bold">Decide (Q1 / Q2 / Q3)</th>
-                  <th className="py-2 pr-3 font-bold">Rules & Risk</th>
-                  <th className="py-2 font-bold">Last Tap</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {students.map((s) => {
-                  const theme = PHILOSOPHY_THEMES[s.groupId];
-                  const latestTs = Math.max(
-                    0,
-                    ...Object.values(s.answerTimestamps ?? {})
-                  );
-                  return (
-                    <tr
-                      key={s.id}
-                      onClick={() => setSelectedStudentId(s.id)}
-                      className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                    >
-                      <td className="py-2.5 pr-3 font-black text-indigo-600 dark:text-indigo-400">
-                        <span className="inline-flex items-center gap-1.5">
-                          <User className="h-3.5 w-3.5" />
-                          {s.name}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <span
-                          className="rounded-full px-2 py-0.5 text-[10px] font-black text-white"
-                          style={{ backgroundColor: theme.hex }}
-                        >
-                          G{getGroupNumber(s.groupId)} {t.philosophies[s.groupId].shortName}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-200">
-                        {s.decideDialChoice ? t.ruleTags[s.decideDialChoice] : '—'} ·{' '}
-                        {getMistakeLabel(s.decideMistakeChoice)} ·{' '}
-                        {getMoveLabel(s.decideMoveChoice)}
-                      </td>
-                      <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-200">
-                        {s.buildRuleChoices.length}/3 · {getRiskLabel(s.buildRiskChoice)}
-                      </td>
-                      <td className="py-2.5 font-mono text-[11px] text-slate-500">
-                        {latestTs > 0 ? formatTime(latestTs) : '—'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {/* FILTER 2: BY STUDENT (full individual answer cards + detail modal) */}
+      {filter === 'student' && <StudentAnswersSection room={room} />}
 
       {/* FILTER 3: BY STEP */}
       {filter === 'step' && (
@@ -366,7 +293,7 @@ export function TeacherResultsView({ room, onExportCsv }: TeacherResultsViewProp
                     </span>
                     {note && (
                       <p className="mt-0.5 text-[11px] italic text-indigo-600 dark:text-indigo-400">
-                        Note: “{note.text}” ({formatTime(note.updatedAt)})
+                        Note: “{note.text}” ({formatAnswerTime(note.updatedAt)})
                       </p>
                     )}
                   </div>
@@ -432,98 +359,6 @@ export function TeacherResultsView({ room, onExportCsv }: TeacherResultsViewProp
           ))}
         </div>
       </div>
-
-      {/* Student Detail Modal */}
-      {selectedStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden">
-          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-black text-slate-900 dark:text-white">
-                  {selectedStudent.name}
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Group {getGroupNumber(selectedStudent.groupId)} ·{' '}
-                  {t.philosophies[selectedStudent.groupId].name}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedStudentId(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mt-3 space-y-2.5 text-xs">
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <p className="font-bold">
-                  Who decides rules: {selectedStudent.decideDialChoice ? t.ruleTags[selectedStudent.decideDialChoice] : '—'}{' '}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({formatTime(selectedStudent.answerTimestamps?.decideDial)})
-                  </span>
-                </p>
-                <p className="mt-1 font-bold">
-                  Student mistake: {getMistakeLabel(selectedStudent.decideMistakeChoice)}{' '}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({formatTime(selectedStudent.answerTimestamps?.decideMistake)})
-                  </span>
-                </p>
-                <p className="mt-1 font-bold">
-                  Noisy class: {getMoveLabel(selectedStudent.decideMoveChoice)}{' '}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({formatTime(selectedStudent.answerTimestamps?.decideMove)})
-                  </span>
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <p className="font-bold">
-                  Picked rules:{' '}
-                  {selectedStudent.buildRuleChoices.map(getRuleLabel).join(', ') || '—'}{' '}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({formatTime(selectedStudent.answerTimestamps?.buildRules)})
-                  </span>
-                </p>
-                <p className="mt-1 font-bold">
-                  Risk: {getRiskLabel(selectedStudent.buildRiskChoice)}{' '}
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ({formatTime(selectedStudent.answerTimestamps?.buildRisk)})
-                  </span>
-                </p>
-              </div>
-
-              {Object.entries(selectedStudent.stepNotes ?? {}).length > 0 && (
-                <div className="rounded-xl bg-indigo-50 p-3 dark:bg-indigo-950/40">
-                  <p className="font-black text-indigo-800 dark:text-indigo-200">
-                    Optional Notes:
-                  </p>
-                  {Object.entries(selectedStudent.stepNotes ?? {}).map(([st, note]) =>
-                    note ? (
-                      <p key={st} className="mt-1 text-indigo-700 dark:text-indigo-300">
-                        <span className="font-bold uppercase">{st}:</span> “{note.text}”{' '}
-                        <span className="font-mono text-[10px]">
-                          ({formatTime(note.updatedAt)})
-                        </span>
-                      </p>
-                    ) : null
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center gap-1.5 text-slate-500">
-                <Star className="h-3.5 w-3.5 text-amber-500" />
-                <span>
-                  Ratings given:{' '}
-                  {ratings.filter((r) => r.studentId === selectedStudent.id).length} · Exit
-                  ticket: {selectedStudent.exitTicketSubmitted ? 'Submitted' : 'Pending'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

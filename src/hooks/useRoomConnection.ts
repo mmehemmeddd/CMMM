@@ -258,8 +258,14 @@ export function useRoomConnection({
         if (role === 'host' && hostSecret) headers['x-host-secret'] = hostSecret;
         if (role === 'student' && studentId) headers['x-student-id'] = studentId;
         const res = await fetch(`/api/rooms/${roomCode}`, { headers });
+        if (res.status === 404) {
+          setLastError('ROOM_NOT_FOUND');
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { room?: RoomState; serverNow?: number };
+        setConnectionStatus('connected');
+        setLastError(null);
         if (data.room) {
           setRoom(data.room);
           saveCachedRoom(roomCode, data.room);

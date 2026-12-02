@@ -9,15 +9,17 @@ import {
   getGroupNumber,
   getGroupRuleTagTally,
 } from '../../../shared/logic';
-import type { PhilosophyId, ReactionType, RoomState, Student } from '../../../shared/types';
+import type { PhilosophyId, ReactionType, RoomState, StageId, Student } from '../../../shared/types';
 import { getTranslations } from '../../i18n';
 import { triggerHaptic } from '../../utils/feedback';
+import { OptionalWhyNote } from '../OptionalWhyNote';
 
 interface Stage5ShareProps {
   room: RoomState;
   me: Student;
   onRatePresentation: (targetGroupId: PhilosophyId, stars: number) => void;
   onSendReaction: (reaction: ReactionType) => void;
+  onSaveNote: (stageId: StageId, text: string) => void;
   onNextStage: () => void;
 }
 
@@ -26,6 +28,7 @@ export function Stage5Share({
   me,
   onRatePresentation,
   onSendReaction,
+  onSaveNote,
   onNextStage,
 }: Stage5ShareProps) {
   const t = getTranslations();
@@ -257,6 +260,12 @@ export function Stage5Share({
           ))}
         </div>
       </div>
+
+      <OptionalWhyNote
+        stageId="share"
+        initialText={me.stepNotes?.share?.text ?? ''}
+        onSave={onSaveNote}
+      />
 
       <button
         type="button"

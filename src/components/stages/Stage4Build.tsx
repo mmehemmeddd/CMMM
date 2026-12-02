@@ -7,10 +7,11 @@ import {
   getGroupRuleTagTally,
   getTieBreakerStudentId,
 } from '../../../shared/logic';
-import type { PhilosophyId, RoomState, RuleTag, Student } from '../../../shared/types';
+import type { PhilosophyId, RoomState, RuleTag, StageId, Student } from '../../../shared/types';
 import { getTranslations } from '../../i18n';
 import { celebrateMilestone, triggerHaptic } from '../../utils/feedback';
 import { InterpretationBadge } from '../InterpretationBadge';
+import { OptionalWhyNote } from '../OptionalWhyNote';
 import { QuickFireGame } from '../QuickFireGame';
 
 interface Stage4BuildProps {
@@ -26,6 +27,7 @@ interface Stage4BuildProps {
     ruleId?: string
   ) => void;
   onQuickFireAnswer: (choice: PhilosophyId) => void;
+  onSaveNote: (stageId: StageId, text: string) => void;
   onNextStage: () => void;
 }
 
@@ -40,6 +42,7 @@ export function Stage4Build({
   onVoteRisk,
   onTieBreak,
   onQuickFireAnswer,
+  onSaveNote,
   onNextStage,
 }: Stage4BuildProps) {
   const t = getTranslations();
@@ -357,7 +360,20 @@ export function Stage4Build({
             </div>
           </div>
         )}
+
+        {me.buildRiskChoice && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/90 p-2.5 text-xs font-bold text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200">
+            <span>{t.readyRisks.find((r) => r.id === me.buildRiskChoice)?.hint}</span>
+            <InterpretationBadge />
+          </div>
+        )}
       </div>
+
+      <OptionalWhyNote
+        stageId="build"
+        initialText={me.stepNotes?.build?.text ?? ''}
+        onSave={onSaveNote}
+      />
 
       {/* Optional Bonus Mini-Games Toggle */}
       <button
