@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { RoomManager, sanitizeRoomForStudent } from './roomManager.js';
+import { RoomManager } from './roomManager.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
 
@@ -32,24 +32,28 @@ export function createAppServer(persistPath?: string | null) {
     const peers = socketsByRoom.get(roomCode);
     if (!peers) return;
 
-    const serverNow = Date.now();
+    const payload = JSON.stringify({
+      type: 'ROOM_STATE',
+      room: stored.state,
+      serverNow: Date.now(),
+      reactionEvent: reactionEvent ?? null,
+    });
+
     for (const ws of peers) {
-      if (ws.readyState !== WebSocket.OPEN) continue;
-      const meta = metaBySocket.get(ws);
-      const roomPayload =
-        meta?.role === 'host'
-          ? stored.state
-          : sanitizeRoomForStudent(stored.state, meta?.studentId);
-      ws.send(
-        JSON.stringify({
-          type: 'ROOM_STATE',
-          room: roomPayload,
-          serverNow,
-          reactionEvent: reactionEvent ?? null,
-        })
-      );
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(payload);
+      }
     }
   }
+
+  // Server-side auto-advance timer check every 1 second
+  const autoAdvanceInterval = setInterval(() => {
+    const advancedCodes = roomManager.tickAutoAdvance(Date.now());
+    for (const code of advancedCodes) {
+      broadcastRoom(code);
+    }
+  }, 1000);
+  autoAdvanceInterval.unref?.();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, serverNow: Date.now() });
@@ -80,7 +84,7 @@ export function createAppServer(persistPath?: string | null) {
     }
     broadcastRoom(result.state.code);
     res.json({
-      room: sanitizeRoomForStudent(result.state, result.studentId),
+      room: result.state,
       studentId: result.studentId,
       deviceToken: result.deviceToken,
       restored: result.restored,
@@ -98,16 +102,18 @@ export function createAppServer(persistPath?: string | null) {
   });
 
   app.get('/api/rooms/:code', (req, res) => {
-    const stored = roomManager.getRoom(req.params.code);
+    const code = req.params.code.toUpperCase();
+    const advanced = roomManager.tickAutoAdvance(Date.now());
+    if (advanced.includes(code)) {
+      broadcastRoom(code);
+    }
+    const stored = roomManager.getRoom(code);
     if (!stored) {
       res.status(404).json({ error: 'ROOM_NOT_FOUND' });
       return;
     }
-    const hostSecret = req.header('x-host-secret');
-    const studentId = req.header('x-student-id');
-    const isHost = roomManager.verifyHost(stored.state.code, hostSecret);
     res.json({
-      room: isHost ? stored.state : sanitizeRoomForStudent(stored.state, studentId),
+      room: stored.state,
       serverNow: Date.now(),
     });
   });
@@ -127,7 +133,7 @@ export function createAppServer(persistPath?: string | null) {
     }
     broadcastRoom(result.state.code);
     res.json({
-      room: sanitizeRoomForStudent(result.state, result.studentId),
+      room: result.state,
       studentId: result.studentId,
       deviceToken: result.deviceToken,
       restored: result.restored,
@@ -169,17 +175,12 @@ export function createAppServer(persistPath?: string | null) {
     const stored = roomManager.getRoom(code);
     res.json({
       ok: true,
-      room: stored
-        ? role === 'host'
-          ? stored.state
-          : sanitizeRoomForStudent(stored.state, studentId)
-        : undefined,
+      room: stored?.state,
       serverNow: Date.now(),
       reactionEvent: result.reactionEvent ?? null,
     });
   });
 
-  // Serve built Vite PWA if present
   const distDir = path.join(process.cwd(), 'dist');
   if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));
@@ -193,7 +194,6 @@ export function createAppServer(persistPath?: string | null) {
   }
 
   const aliveSockets = new WeakSet<WebSocket>();
-
   const heartbeatInterval = setInterval(() => {
     for (const ws of wss.clients) {
       if (!aliveSockets.has(ws)) {
@@ -210,13 +210,13 @@ export function createAppServer(persistPath?: string | null) {
 
   wss.on('close', () => {
     clearInterval(heartbeatInterval);
+    clearInterval(autoAdvanceInterval);
   });
 
   wss.on('connection', (ws) => {
     aliveSockets.add(ws);
-    ws.on('pong', () => {
-      aliveSockets.add(ws);
-    });
+    ws.on('pong', () => aliveSockets.add(ws));
+
     ws.on('message', (raw) => {
       aliveSockets.add(ws);
       try {
@@ -269,7 +269,7 @@ export function createAppServer(persistPath?: string | null) {
             ws.send(
               JSON.stringify({
                 type: 'ROOM_STATE',
-                room: role === 'host' ? stored.state : sanitizeRoomForStudent(stored.state, msg.studentId),
+                room: stored.state,
                 serverNow: Date.now(),
               })
             );
@@ -322,9 +322,7 @@ export function createAppServer(persistPath?: string | null) {
       const meta = metaBySocket.get(ws);
       if (!meta) return;
       const peers = socketsByRoom.get(meta.roomCode);
-      if (peers) {
-        peers.delete(ws);
-      }
+      if (peers) peers.delete(ws);
       if (meta.role === 'student' && meta.studentId) {
         if (roomManager.setStudentConnected(meta.roomCode, meta.studentId, false)) {
           broadcastRoom(meta.roomCode);

@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  Lightbulb,
-  PauseCircle,
-  Sparkles,
-  Users,
-} from 'lucide-react';
+import { Check, Clock, PauseCircle, Sparkles, Users } from 'lucide-react';
 import {
   PHILOSOPHY_THEMES,
   STAGE_ORDER,
@@ -16,21 +8,18 @@ import {
   getGroupProgress,
 } from '../../shared/logic';
 import type {
-  GroupProposal,
+  CardCheckStatus,
   PhilosophyId,
   ReactionEvent,
   ReactionType,
   RoomState,
-  RuleItem,
   RuleTag,
   StageId,
 } from '../../shared/types';
-import { useServerTimer } from '../hooks/useServerTimer';
 import { getTranslations } from '../i18n';
-import { celebrateMilestone, triggerHaptic } from '../utils/feedback';
+import { celebrateMilestone } from '../utils/feedback';
 import { CircularTimer } from './CircularTimer';
 import { FloatingReactions } from './FloatingReactions';
-import { InterpretationBadge } from './InterpretationBadge';
 import { Stage2Read } from './stages/Stage2Read';
 import { Stage3Decide } from './stages/Stage3Decide';
 import { Stage4Build } from './stages/Stage4Build';
@@ -67,20 +56,22 @@ export function StudentView({
     Boolean(me?.joinedLate && room.started)
   );
   const prevStartedRef = useRef<boolean>(room.started);
-  const { formatted: timeLeftFormatted } = useServerTimer(room.timer, clockOffsetMs);
+  const prevRoomStageRef = useRef<StageId>(room.stage);
 
-  // Jump all waiting lobby phones straight to Step 1 when teacher presses Start Group Work
+  // Sync automatically when teacher starts session or server timer auto-advances / skips
   useEffect(() => {
     if (!prevStartedRef.current && room.started) {
       prevStartedRef.current = true;
-      setActiveTab('read');
+      setActiveTab(room.stage);
       setRevealOpen(false);
       onClearInitialReveal();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (room.started) {
-      prevStartedRef.current = true;
+    } else if (room.started && prevRoomStageRef.current !== room.stage) {
+      prevRoomStageRef.current = room.stage;
+      setActiveTab(room.stage);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [room.started, onClearInitialReveal]);
+  }, [room.started, room.stage, onClearInitialReveal]);
 
   useEffect(() => {
     if (me?.joinedLate && room.started) {
@@ -103,7 +94,7 @@ export function StudentView({
   if (!me) {
     return (
       <div className="mx-auto max-w-md p-6 text-center text-sm font-bold text-slate-500">
-        Connecting to your seat in room {room.code}…
+        Connecting…
       </div>
     );
   }
@@ -125,12 +116,6 @@ export function StudentView({
     exit: progress.exitDone,
   };
 
-  const currentIdx = STAGE_ORDER.indexOf(activeTab);
-  const nextStageId: StageId | null =
-    currentIdx >= 0 && currentIdx < STAGE_ORDER.length - 1
-      ? STAGE_ORDER[currentIdx + 1]
-      : null;
-
   const revealOverlay = revealOpen && (
     <div
       className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center text-white"
@@ -148,9 +133,6 @@ export function StudentView({
         <h2 className="text-3xl font-black tracking-tight">
           {t.revealOverlay.youAreIn} {groupNum} · {phil.name}
         </h2>
-        <p className="text-sm font-bold text-white/85">
-          {t.revealOverlay.enteringWorkspace}
-        </p>
         <button
           type="button"
           onClick={() => {
@@ -165,22 +147,21 @@ export function StudentView({
     </div>
   );
 
-  // PRE-START LOBBY (Teacher has not pressed "Start Group Work" yet)
+  // PRE-START LOBBY
   if (!room.started) {
     return (
       <div className="mx-auto max-w-xl px-3 pb-16 pt-4 sm:px-5">
         {revealOverlay}
 
-        {/* Assigned Group Card */}
         <div
-          className="rounded-3xl border-2 p-6 text-white shadow-lg"
+          className="rounded-3xl border-2 p-5 text-white shadow-lg"
           style={{
             borderColor: theme.hex,
             background: `linear-gradient(135deg, ${theme.hex}, ${theme.hexDark})`,
           }}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold uppercase">
               <Sparkles className="h-3.5 w-3.5" />
               {t.studentShell.groupLabel} {groupNum}
             </span>
@@ -189,18 +170,12 @@ export function StudentView({
             </span>
           </div>
 
-          <h1 className="mt-3 text-3xl font-black tracking-tight">
-            {t.revealOverlay.hi} {me.name}!
+          <h1 className="mt-3 text-2xl font-black">
+            {t.revealOverlay.hi} {me.name}! · {phil.name}
           </h1>
-          <p className="text-lg font-extrabold text-white/95">
-            {t.revealOverlay.youAreIn} {groupNum} · {phil.name}
-          </p>
-          <p className="mt-3 rounded-2xl bg-black/20 p-3.5 text-sm font-medium text-white">
-            {phil.tagline}
-          </p>
+          <p className="mt-1 text-sm font-semibold text-white/90">{phil.tagline}</p>
         </div>
 
-        {/* Friendly Waiting Animation + Counter */}
         <div className="mt-4 rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="mx-auto flex items-center justify-center gap-2">
             <span className="h-3 w-3 animate-bounce rounded-full bg-indigo-500" />
@@ -213,18 +188,11 @@ export function StudentView({
               style={{ animationDelay: '300ms' }}
             />
           </div>
-          <h2 className="mt-3 text-lg font-black text-slate-900 dark:text-white">
+          <h2 className="mt-3 text-base font-black text-slate-900 dark:text-white">
             {t.lobby.waitingTitle}
           </h2>
-          <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-            {t.lobby.waitingSubtitle}
-          </p>
-          <p className="mt-2 text-xs font-bold text-indigo-600 dark:text-indigo-400">
-            {t.lobby.incompleteOkNote}
-          </p>
 
-          {/* Teammates already in this group */}
-          <div className="mt-4 border-t border-slate-100 pt-4 text-left dark:border-slate-800">
+          <div className="mt-4 border-t border-slate-100 pt-3 text-left dark:border-slate-800">
             <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-slate-400">
               <span className="inline-flex items-center gap-1.5">
                 <Users className="h-4 w-4" />
@@ -243,13 +211,7 @@ export function StudentView({
                   }`}
                   style={m.id === me.id ? { backgroundColor: theme.hex } : undefined}
                 >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      m.connected ? 'bg-emerald-400' : 'bg-slate-400'
-                    }`}
-                  />
                   {m.name}
-                  {m.id === me.id ? ' (you)' : ''}
                 </span>
               ))}
             </div>
@@ -260,31 +222,17 @@ export function StudentView({
   }
 
   return (
-    <div className="mx-auto max-w-xl px-3 pb-16 pt-3 sm:px-5">
+    <div className="mx-auto max-w-xl px-3 pb-16 pt-2 sm:px-5">
       <FloatingReactions events={reactions} />
       {revealOverlay}
 
-      {/* Late Joiner Banner */}
-      {lateBannerVisible && (
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-extrabold text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
-          <span>{t.studentShell.lateJoinBanner}</span>
-          <button
-            type="button"
-            onClick={() => setLateBannerVisible(false)}
-            className="rounded-lg bg-white/70 px-2 py-1 text-[11px] font-black text-indigo-800 dark:bg-slate-800 dark:text-indigo-200"
-          >
-            OK
-          </button>
-        </div>
-      )}
-
-      {/* Clear Top Stepper: 1 Read -> 2 Decide -> 3 Build -> 4 Share -> 5 Exit */}
+      {/* Compact Sticky Top Stepper (sits cleanly below TopBar, zero notch overlap) */}
       <nav
-        aria-label="Step-by-step guide"
-        className="mb-3 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+        aria-label="Steps"
+        className="sticky top-[65px] z-30 -mx-3 mb-3 border-b border-slate-200/80 bg-white/95 px-3 py-2 backdrop-blur-md sm:-mx-5 sm:px-5 dark:border-slate-800 dark:bg-slate-950/95"
       >
-        <div className="grid grid-cols-5 gap-1">
-          {STAGE_ORDER.map((stageId) => {
+        <div className="flex items-center justify-between gap-1">
+          {STAGE_ORDER.map((stageId, idx) => {
             const isCurrent = stageId === activeTab;
             const isDone = stepDoneMap[stageId];
             return (
@@ -295,159 +243,102 @@ export function StudentView({
                   setActiveTab(stageId);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl px-1 text-[11px] font-extrabold transition-all active:scale-95 ${
+                className={`flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-extrabold transition-all active:scale-95 ${
                   isCurrent
                     ? 'text-white shadow-sm'
-                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-200'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
                 style={isCurrent ? { backgroundColor: theme.hex } : undefined}
               >
-                <div className="flex items-center gap-0.5">
-                  <span className="font-mono">{t.stages[stageId].num}</span>
-                  {isDone && (
-                    <CheckCircle2
-                      className={`h-3 w-3 ${isCurrent ? 'text-white' : 'text-emerald-500'}`}
-                    />
-                  )}
-                </div>
-                <span className="max-w-full truncate">{t.stages[stageId].short}</span>
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                    isCurrent
+                      ? 'bg-white/25 text-white'
+                      : isDone
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {isDone && !isCurrent ? <Check className="h-3 w-3" /> : idx + 1}
+                </span>
+                <span className="hidden xs:inline sm:inline truncate">{t.stages[stageId].short}</span>
               </button>
             );
           })}
         </div>
       </nav>
 
-      {/* Persistent Group Header + Synced 10-Min Timer */}
-      <div
-        className="mb-3 rounded-3xl border-2 bg-white p-4 shadow-sm dark:bg-slate-900"
-        style={{ borderColor: theme.hex }}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-black text-white"
-                style={{ backgroundColor: theme.hex }}
-              >
-                <Sparkles className="h-3 w-3" />
-                {t.studentShell.groupLabel} {groupNum} · {phil.name}
-              </span>
-              <button
-                type="button"
-                onClick={() => setRevealOpen(true)}
-                className="text-[11px] font-bold text-slate-400 underline"
-              >
-                {t.studentShell.reopenReveal}
-              </button>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-                {t.studentShell.membersLabel}:
-              </span>
-              {members.map((m) => (
-                <span
-                  key={m.id}
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                    m.id === me.id
-                      ? 'text-white'
-                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  }`}
-                  style={m.id === me.id ? { backgroundColor: theme.hex } : undefined}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      m.connected ? 'bg-emerald-400' : 'bg-slate-400'
-                    }`}
-                  />
-                  {m.name}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <CircularTimer
-            timer={room.timer}
-            clockOffsetMs={clockOffsetMs}
-            accentHex={theme.hex}
-            size="sm"
-          />
+      {/* Late Joiner Banner */}
+      {lateBannerVisible && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-extrabold text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+          <span>{t.studentShell.lateJoinBanner}</span>
+          <button
+            type="button"
+            onClick={() => setLateBannerVisible(false)}
+            className="rounded-lg bg-white/80 px-2 py-1 text-[11px] font-black dark:bg-slate-800"
+          >
+            OK
+          </button>
         </div>
+      )}
 
-        {/* Group Progress Bar */}
-        <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-          <div className="flex items-center justify-between text-[11px] font-extrabold">
-            <span className="text-slate-500 dark:text-slate-400">
-              {t.studentShell.progressLabel}: {progress.completedSteps}/{progress.totalSteps}
-            </span>
-            <span style={{ color: theme.hex }}>{progress.percent}%</span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{ width: `${progress.percent}%`, backgroundColor: theme.hex }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Session Paused / Ended Banner */}
+      {/* Paused / Ended Banner */}
       {room.sessionEnded ? (
-        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-extrabold text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
           <Clock className="h-4 w-4 shrink-0" />
-          <span>{t.studentShell.sessionEndedBanner}</span>
+          <span>{t.studentShell.endedBanner}</span>
         </div>
       ) : room.sessionPaused ? (
-        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-extrabold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-extrabold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
           <PauseCircle className="h-4 w-4 shrink-0" />
-          <span>{t.studentShell.sessionPausedBanner}</span>
+          <span>{t.studentShell.pausedBanner}</span>
         </div>
       ) : null}
 
-      {/* Step Guide Card: What to do (1 sentence), Time left, "How it works" example */}
-      <div className="mb-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-xl font-black tracking-tight text-slate-900 dark:text-white">
-            {stageMeta.title}
-          </h1>
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              Pace: {stageMeta.suggestedTime}
-            </span>
+      {/* Compact Group Bar + Step 1 Short Instruction + Synced Timer */}
+      <div
+        className="mb-4 flex items-center justify-between gap-3 rounded-3xl border-2 bg-white p-3.5 shadow-sm dark:bg-slate-900"
+        style={{ borderColor: theme.hex }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-black text-white"
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-black text-white"
               style={{ backgroundColor: theme.hex }}
             >
-              {t.studentShell.timeLeftLabel}: {timeLeftFormatted}
+              Group {groupNum} · {phil.shortName}
+            </span>
+            <span className="text-[11px] font-extrabold text-slate-400">
+              {t.studentShell.stepOf} {stageMeta.num} {t.studentShell.of5}
             </span>
           </div>
-        </div>
-
-        <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-100">
-          {stageMeta.whatToDo}
-        </p>
-
-        <div className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3 dark:border-amber-900/50 dark:bg-amber-950/25">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[11px] font-black uppercase tracking-wider text-amber-900 dark:text-amber-200">
-              <Lightbulb className="h-3.5 w-3.5" />
-              {t.studentShell.howItWorksLabel}
-            </span>
-            <InterpretationBadge />
-          </div>
-          <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-950 dark:text-amber-100">
-            {stageMeta.howItWorksExample}
+          <h1 className="mt-1 text-lg font-black tracking-tight text-slate-900 dark:text-white">
+            {stageMeta.title}
+          </h1>
+          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            {stageMeta.instruction}
           </p>
         </div>
+
+        <CircularTimer
+          timer={room.timer}
+          clockOffsetMs={clockOffsetMs}
+          accentHex={theme.hex}
+          size="sm"
+        />
       </div>
 
-      {/* Step Screen Content */}
+      {/* Step Content */}
       {activeTab === 'read' && (
         <Stage2Read
           me={me}
-          onCardsProgress={(count: number) =>
-            onAction('STUDENT_CARDS_PROGRESS', { count })
+          onCardCheck={(cardId: string, status: CardCheckStatus) =>
+            onAction('STUDENT_CARD_CHECK', { cardId, status })
           }
+          onNext={() => {
+            setActiveTab('decide');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 
@@ -455,29 +346,15 @@ export function StudentView({
         <Stage3Decide
           room={room}
           me={me}
-          clockOffsetMs={clockOffsetMs}
-          onUpdateDecide={(patch: {
-            whoDecidesStance?: RuleTag | null;
-            scenarioMoveId?: string | null;
-            scenarioResponse?: string;
-            mergedFromAuthor?: string;
-            acceptProposalId?: string;
-          }) => onAction('GROUP_UPDATE_DECIDE', patch)}
-          onQuickFireAnswer={(choice: PhilosophyId) =>
-            onAction('STUDENT_QUICKFIRE_ANSWER', { choice })
+          onVoteMove={(choiceId: string) =>
+            onAction('STUDENT_DECIDE_MOVE', { choiceId })
           }
-          onSaveIdea={(text, shared) =>
-            onAction('STUDENT_SAVE_IDEA', { stageId: 'decide', text, shared })
-          }
-          onSubmitProposal={(kind: GroupProposal['kind'], text: string, tag?: RuleTag) =>
-            onAction('STUDENT_SUBMIT_PROPOSAL', { stageId: 'decide', kind, text, tag })
-          }
-          onVoteItem={(targetType, targetId, vote) =>
-            onAction('STUDENT_VOTE_ITEM', { targetType, targetId, vote })
-          }
-          onTakeOverWriter={() =>
-            onAction('STUDENT_TAKEOVER_WRITER', { stageId: 'decide' })
-          }
+          onVoteDial={(tag: RuleTag) => onAction('STUDENT_DECIDE_DIAL', { tag })}
+          onTieBreak={(field, value) => onAction('STUDENT_TIEBREAK', { field, value })}
+          onNextStage={() => {
+            setActiveTab('build');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 
@@ -486,24 +363,23 @@ export function StudentView({
           room={room}
           me={me}
           clockOffsetMs={clockOffsetMs}
-          onUpdateBuild={(patch: {
-            rules?: RuleItem[];
-            risk?: string;
-            riskAuthorName?: string;
-            acceptProposalId?: string;
-          }) => onAction('GROUP_UPDATE_BUILD', patch)}
-          onSaveIdea={(text, shared) =>
-            onAction('STUDENT_SAVE_IDEA', { stageId: 'build', text, shared })
+          onSelectRules={(ruleIds: string[]) =>
+            onAction('STUDENT_BUILD_RULES', { ruleIds })
           }
-          onSubmitProposal={(kind: GroupProposal['kind'], text: string, tag?: RuleTag) =>
-            onAction('STUDENT_SUBMIT_PROPOSAL', { stageId: 'build', kind, text, tag })
+          onVoteRuleTag={(ruleId: string, tag: RuleTag) =>
+            onAction('STUDENT_BUILD_RULE_TAG', { ruleId, tag })
           }
-          onVoteItem={(targetType, targetId, vote) =>
-            onAction('STUDENT_VOTE_ITEM', { targetType, targetId, vote })
+          onVoteRisk={(riskId: string) => onAction('STUDENT_BUILD_RISK', { riskId })}
+          onTieBreak={(field, value, ruleId) =>
+            onAction('STUDENT_TIEBREAK', { field, value, ruleId })
           }
-          onTakeOverWriter={() =>
-            onAction('STUDENT_TAKEOVER_WRITER', { stageId: 'build' })
+          onQuickFireAnswer={(choice: PhilosophyId) =>
+            onAction('STUDENT_QUICKFIRE_ANSWER', { choice })
           }
+          onNextStage={() => {
+            setActiveTab('share');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 
@@ -511,12 +387,16 @@ export function StudentView({
         <Stage5Share
           room={room}
           me={me}
-          onRatePresentation={(targetGroupId, stars, note) =>
-            onAction('STUDENT_RATE_PRESENTATION', { targetGroupId, stars, note })
+          onRatePresentation={(targetGroupId, stars) =>
+            onAction('STUDENT_RATE_PRESENTATION', { targetGroupId, stars })
           }
           onSendReaction={(reaction: ReactionType) =>
             onAction('STUDENT_REACTION', { reaction })
           }
+          onNextStage={() => {
+            setActiveTab('exit');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 
@@ -524,32 +404,11 @@ export function StudentView({
         <Stage6Exit
           room={room}
           me={me}
-          onSubmitExitTicket={(mix, prompts) =>
-            onAction('STUDENT_SUBMIT_EXIT_TICKET', { mix, prompts })
+          onSubmitExitTicket={(mix, answers) =>
+            onAction('STUDENT_SUBMIT_EXIT_TICKET', { mix, answers })
           }
         />
       )}
-
-      {/* Big "Done" Button to Advance Step-by-Step */}
-      {nextStageId && (
-        <button
-          type="button"
-          onClick={() => {
-            triggerHaptic(22);
-            setActiveTab(nextStageId);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="mt-5 inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-lg transition-transform active:scale-[0.98]"
-          style={{ backgroundColor: theme.hex }}
-        >
-          <span>{stageMeta.doneButton}</span>
-          <ArrowRight className="h-5 w-5" />
-        </button>
-      )}
-
-      <p className="mt-6 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
-        {t.app.attribution}
-      </p>
     </div>
   );
 }

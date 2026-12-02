@@ -70,13 +70,11 @@ export const PHILOSOPHY_THEMES: Record<PhilosophyId, PhilosophyTheme> = {
   },
 };
 
-export const SESSION_TOTAL_DURATION_MS = 600_000; // 10 minutes
-
 export const STAGE_DEFAULT_DURATION_MS: Record<StageId, number> = {
   read: 120_000,   // 2 min
   decide: 120_000, // 2 min
   build: 180_000,  // 3 min
-  share: 120_000,  // 2 min
+  share: 180_000,  // 3 min
   exit: 60_000,    // 1 min
 };
 
@@ -84,11 +82,15 @@ export const QUICK_FIRE_DURATION_MS = 10_000;
 export const QUICK_FIRE_BASE_POINTS = 100;
 export const QUICK_FIRE_MAX_SPEED_BONUS = 25;
 export const REACTION_COOLDOWN_MS = 2_000;
-export const WRITER_TAKEOVER_MS = 30_000;
 export const DEFAULT_EXPECTED_STUDENTS = 25;
 
 export function getStageIndex(stage: StageId): number {
   return STAGE_ORDER.indexOf(stage);
+}
+
+export function getNextStage(stage: StageId): StageId | null {
+  const idx = getStageIndex(stage);
+  return idx >= 0 && idx < STAGE_ORDER.length - 1 ? STAGE_ORDER[idx + 1] : null;
 }
 
 export function getGroupNumber(groupId: PhilosophyId): number {
@@ -104,60 +106,138 @@ export function getGroupMembers(
     .sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
 }
 
-export function isStudentAvailableAsWriter(
-  student: Student | undefined,
-  nowMs: number = Date.now()
-): boolean {
-  if (!student) return false;
-  if (student.connected) return true;
-  if (student.disconnectedAt === null) return true;
-  return nowMs - student.disconnectedAt < WRITER_TAKEOVER_MS;
-}
-
 /**
- * Deterministic rotating Writer per step.
- * Automatically skips members who have been offline for >= 30 seconds.
+ * Picks a deterministic member in the group to serve as one-tap tie-breaker.
+ * Prefers online members so an absent student never stalls a tie-break.
  */
-export function getGroupWriterId(
+export function getTieBreakerStudentId(
   room: RoomState,
   groupId: PhilosophyId,
-  stageId: 'decide' | 'build',
-  nowMs: number = Date.now()
+  salt: number = 0
 ): string | null {
   const members = getGroupMembers(room.students, groupId);
   if (members.length === 0) return null;
-
-  const overrideId = room.groups[groupId]?.writerOverrides?.[stageId];
-  if (overrideId) {
-    const overrideMember = members.find((m) => m.id === overrideId);
-    if (overrideMember && isStudentAvailableAsWriter(overrideMember, nowMs)) {
-      return overrideMember.id;
-    }
-  }
-
-  const baseIdx = Math.max(0, getStageIndex(stageId)) % members.length;
-  for (let offset = 0; offset < members.length; offset++) {
-    const candidate = members[(baseIdx + offset) % members.length];
-    if (isStudentAvailableAsWriter(candidate, nowMs)) {
-      return candidate.id;
-    }
-  }
-
-  return members[baseIdx].id;
+  const online = members.filter((m) => m.connected);
+  const pool = online.length > 0 ? online : members;
+  return pool[Math.abs(salt) % pool.length].id;
 }
 
-export function canTakeOverWriter(
+export interface VoteTally<T extends string> {
+  winner: T | null;
+  counts: Record<string, number>;
+  tiedOptions: T[];
+  isTied: boolean;
+  totalVotes: number;
+}
+
+function tallySingleChoice<T extends string>(
+  choices: Array<T | null | undefined>,
+  tieBreakValue?: T
+): VoteTally<T> {
+  const counts: Record<string, number> = {};
+  let totalVotes = 0;
+
+  for (const choice of choices) {
+    if (!choice) continue;
+    counts[choice] = (counts[choice] ?? 0) + 1;
+    totalVotes += 1;
+  }
+
+  let maxVotes = 0;
+  let tiedOptions: T[] = [];
+  for (const [opt, count] of Object.entries(counts)) {
+    if (count > maxVotes) {
+      maxVotes = count;
+      tiedOptions = [opt as T];
+    } else if (count === maxVotes) {
+      tiedOptions.push(opt as T);
+    }
+  }
+
+  if (tiedOptions.length === 0) {
+    return { winner: null, counts, tiedOptions: [], isTied: false, totalVotes: 0 };
+  }
+
+  if (tiedOptions.length === 1) {
+    return { winner: tiedOptions[0], counts, tiedOptions, isTied: false, totalVotes };
+  }
+
+  if (tieBreakValue && tiedOptions.includes(tieBreakValue)) {
+    return { winner: tieBreakValue, counts, tiedOptions, isTied: false, totalVotes };
+  }
+
+  return {
+    winner: tiedOptions[0],
+    counts,
+    tiedOptions,
+    isTied: true,
+    totalVotes,
+  };
+}
+
+export function getGroupDecideMoveTally(room: RoomState, groupId: PhilosophyId): VoteTally<string> {
+  const members = getGroupMembers(room.students, groupId);
+  return tallySingleChoice(
+    members.map((m) => m.decideMoveChoice),
+    room.groups[groupId]?.tieBreakers?.decideMove
+  );
+}
+
+export function getGroupDecideDialTally(room: RoomState, groupId: PhilosophyId): VoteTally<RuleTag> {
+  const members = getGroupMembers(room.students, groupId);
+  return tallySingleChoice(
+    members.map((m) => m.decideDialChoice),
+    room.groups[groupId]?.tieBreakers?.decideDial
+  );
+}
+
+export function getGroupBuildRulesSummary(room: RoomState, groupId: PhilosophyId): {
+  topRules: string[];
+  counts: Record<string, number>;
+  totalVoters: number;
+} {
+  const members = getGroupMembers(room.students, groupId);
+  const counts: Record<string, number> = {};
+  let totalVoters = 0;
+
+  for (const m of members) {
+    if (m.buildRuleChoices.length > 0) totalVoters += 1;
+    for (const ruleId of m.buildRuleChoices) {
+      counts[ruleId] = (counts[ruleId] ?? 0) + 1;
+    }
+  }
+
+  const topRules = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([id]) => id);
+
+  return { topRules, counts, totalVoters };
+}
+
+export function getGroupRuleTagTally(
   room: RoomState,
   groupId: PhilosophyId,
-  stageId: 'decide' | 'build',
-  nowMs: number = Date.now()
-): boolean {
-  const writerId = getGroupWriterId(room, groupId, stageId);
-  if (!writerId) return false;
-  const writer = room.students[writerId];
-  if (!writer || writer.connected) return false;
-  if (writer.disconnectedAt === null) return false;
-  return nowMs - writer.disconnectedAt >= WRITER_TAKEOVER_MS;
+  ruleId: string,
+  defaultTag: RuleTag = 'we_set_together'
+): VoteTally<RuleTag> {
+  const members = getGroupMembers(room.students, groupId);
+  const res = tallySingleChoice(
+    members.map((m) => m.buildRuleTagVotes[ruleId]),
+    room.groups[groupId]?.tieBreakers?.buildRuleTags?.[ruleId]
+  );
+  if (!res.winner) {
+    return { ...res, winner: defaultTag };
+  }
+  return res;
+}
+
+export function getGroupBuildRiskTally(room: RoomState, groupId: PhilosophyId): VoteTally<string> {
+  const members = getGroupMembers(room.students, groupId);
+  return tallySingleChoice(
+    members.map((m) => m.buildRiskChoice),
+    room.groups[groupId]?.tieBreakers?.buildRisk
+  );
 }
 
 export interface GroupProgressSummary {
@@ -173,11 +253,13 @@ export interface GroupProgressSummary {
 
 export function getGroupProgress(room: RoomState, groupId: PhilosophyId): GroupProgressSummary {
   const members = getGroupMembers(room.students, groupId);
-  const group = room.groups[groupId];
-
-  const readDone = members.some((m) => m.cardsFlippedCount >= 3);
-  const decideDone = Boolean(group?.scenarioResponse.trim());
-  const buildDone = (group?.rules.length ?? 0) >= 3 && Boolean(group?.risk.trim());
+  const readDone = members.some((m) => Object.keys(m.cardChecks).length >= 3);
+  const decideDone =
+    Boolean(getGroupDecideMoveTally(room, groupId).winner) &&
+    Boolean(getGroupDecideDialTally(room, groupId).winner);
+  const rulesSummary = getGroupBuildRulesSummary(room, groupId);
+  const riskTally = getGroupBuildRiskTally(room, groupId);
+  const buildDone = rulesSummary.topRules.length >= 3 && Boolean(riskTally.winner);
   const shareDone = Object.values(room.ratings).some((r) => r.fromGroupId === groupId);
   const exitDone = members.length > 0 && members.some((m) => m.exitTicketSubmitted);
 
@@ -207,9 +289,6 @@ export function calculateQuickFirePoints(
   return QUICK_FIRE_BASE_POINTS + speedBonus;
 }
 
-/**
- * Always picks the smallest group; if several are tied, chooses one randomly.
- */
 export function pickBalancedGroup(
   students: Record<string, Student>,
   randomIntFn: (maxExclusive: number) => number = (max) => Math.floor(Math.random() * max)
@@ -240,10 +319,6 @@ export function pickBalancedGroup(
   return tied[randomIntFn(tied.length)];
 }
 
-/**
- * Re-balances existing students across all 5 groups with minimal moves
- * so group sizes differ by at most 1.
- */
 export function rebalanceGroups(
   students: Record<string, Student>,
   randomIntFn: (maxExclusive: number) => number = (max) => Math.floor(Math.random() * max)
@@ -321,13 +396,7 @@ export function createInitialRoomState(
   for (const id of PHILOSOPHY_ORDER) {
     groups[id] = {
       groupId: id,
-      writerOverrides: {},
-      scenarioMoveId: null,
-      scenarioResponse: '',
-      scenarioAuthors: [],
-      whoDecidesStance: null,
-      rules: [],
-      risk: '',
+      tieBreakers: {},
       quickFireScore: 0,
     };
   }
@@ -342,14 +411,12 @@ export function createInitialRoomState(
     sessionPaused: false,
     timer: {
       status: 'idle',
-      durationMs: SESSION_TOTAL_DURATION_MS,
-      remainingMsAtPause: SESSION_TOTAL_DURATION_MS,
+      durationMs: STAGE_DEFAULT_DURATION_MS.read,
+      remainingMsAtPause: STAGE_DEFAULT_DURATION_MS.read,
       endsAtServerMs: null,
     },
     students: {},
     groups,
-    ideas: {},
-    proposals: {},
     quickFire: {
       active: false,
       questionIndex: 0,

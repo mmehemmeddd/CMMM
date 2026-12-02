@@ -1,91 +1,72 @@
 import { useState } from 'react';
-import { CheckCircle2, RotateCw, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, HelpCircle, RotateCw } from 'lucide-react';
 import { PHILOSOPHY_THEMES } from '../../../shared/logic';
-import type { RuleTag, Student } from '../../../shared/types';
+import type { CardCheckStatus, Student } from '../../../shared/types';
 import { getTranslations } from '../../i18n';
 import { celebrateMilestone, triggerHaptic } from '../../utils/feedback';
 import { InterpretationBadge } from '../InterpretationBadge';
-import { WhoDecidesDial } from '../WhoDecidesDial';
 
 interface Stage2ReadProps {
   me: Student;
-  onCardsProgress: (count: number) => void;
+  onCardCheck: (cardId: string, status: CardCheckStatus) => void;
+  onNext: () => void;
 }
 
-export function Stage2Read({ me, onCardsProgress }: Stage2ReadProps) {
+export function Stage2Read({ me, onCardCheck, onNext }: Stage2ReadProps) {
   const t = getTranslations();
-  const groupId = me.groupId ?? 'essentialism';
-  const phil = t.philosophies[groupId];
-  const theme = PHILOSOPHY_THEMES[groupId];
+  const phil = t.philosophies[me.groupId];
+  const theme = PHILOSOPHY_THEMES[me.groupId];
 
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
-  const [seenIds, setSeenIds] = useState<Record<string, boolean>>({});
-  const [dialValue, setDialValue] = useState<RuleTag>(
-    groupId === 'essentialism'
-      ? 'teacher_sets'
-      : groupId === 'existentialism'
-      ? 'students_decide'
-      : 'we_set_together'
-  );
-  const [selectedMoveId, setSelectedMoveId] = useState<string | null>(null);
-
-  const flippedCount = Math.max(me.cardsFlippedCount, Object.keys(seenIds).length);
-  const progress = Math.min(3, flippedCount) / 3;
-  const ringCircumference = 2 * Math.PI * 22;
+  const checkedCount = Object.keys(me.cardChecks).length;
+  const progress = Math.min(3, checkedCount) / 3;
+  const ringCircumference = 2 * Math.PI * 20;
 
   const toggleCard = (cardId: string) => {
-    triggerHaptic(18);
+    triggerHaptic(16);
     setFlippedIds((prev) => ({ ...prev, [cardId]: !prev[cardId] }));
+  };
 
-    if (!seenIds[cardId]) {
-      const nextSeen = { ...seenIds, [cardId]: true };
-      setSeenIds(nextSeen);
-      const nextCount = Math.min(3, Object.keys(nextSeen).length);
-      onCardsProgress(nextCount);
-      if (nextCount === 3) {
-        celebrateMilestone([theme.hex]);
-      }
+  const handleCheck = (cardId: string, status: CardCheckStatus) => {
+    triggerHaptic(20);
+    const wasNew = !me.cardChecks[cardId];
+    onCardCheck(cardId, status);
+    if (wasNew && checkedCount + 1 >= 3) {
+      celebrateMilestone([theme.hex]);
     }
   };
 
-  const selectedMove = t.whichMoveOptions.find((m) => m.id === selectedMoveId) ?? null;
-
   return (
-    <div className="space-y-5">
-      {/* Header + Progress Ring */}
+    <div className="space-y-4">
+      {/* Compact Header + Progress Ring */}
       <div className="flex items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <span
-            className="inline-block rounded-full px-2.5 py-0.5 text-xs font-extrabold text-white"
-            style={{ backgroundColor: theme.hex }}
-          >
+        <div className="min-w-0">
+          <p className="text-sm font-black text-slate-900 dark:text-white">
             {phil.name}
-          </span>
-          <h2 className="mt-1 text-lg font-black">{t.readStage.cardsTitle}</h2>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {flippedCount >= 3 ? t.readStage.allFlippedDone : t.readStage.cardsHint}
+          </p>
+          <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.readStage.exampleLine}
           </p>
         </div>
 
-        {/* Circular Progress Ring */}
-        <div className="relative flex h-14 w-14 shrink-0 items-center justify-center">
-          <svg width="56" height="56" className="-rotate-90">
+        <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+          <svg width="48" height="48" className="-rotate-90">
             <circle
-              cx="28"
-              cy="28"
-              r="22"
+              cx="24"
+              cy="24"
+              r="20"
               fill="none"
               stroke="currentColor"
-              strokeWidth="5"
+              strokeWidth="4"
               className="text-slate-200 dark:text-slate-700"
             />
             <circle
-              cx="28"
-              cy="28"
-              r="22"
+              cx="24"
+              cy="24"
+              r="20"
               fill="none"
               stroke={theme.hex}
-              strokeWidth="5"
+              strokeWidth="4"
               strokeLinecap="round"
               strokeDasharray={ringCircumference}
               strokeDashoffset={ringCircumference * (1 - progress)}
@@ -93,167 +74,117 @@ export function Stage2Read({ me, onCardsProgress }: Stage2ReadProps) {
             />
           </svg>
           <span className="absolute font-mono text-xs font-black">
-            {Math.min(3, flippedCount)}/3
+            {Math.min(3, checkedCount)}/3
           </span>
         </div>
       </div>
 
-      {/* 3 Tap-to-Flip Cards */}
-      <div className="grid grid-cols-1 gap-3">
-        {phil.cards.map((card) => {
+      {/* 3 Tap-to-Flip Cards + Got it / Not sure */}
+      <div className="space-y-3">
+        {phil.cards.map((card, idx) => {
           const isFlipped = Boolean(flippedIds[card.id]);
-          const wasSeen = Boolean(seenIds[card.id]);
+          const check = me.cardChecks[card.id];
           return (
-            <button
+            <div
               key={card.id}
-              type="button"
-              onClick={() => toggleCard(card.id)}
-              aria-pressed={isFlipped}
-              className="perspective-1000 group block min-h-[168px] w-full text-left focus:outline-none"
+              className="rounded-3xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900"
             >
-              <div
-                className={`preserve-3d relative min-h-[168px] w-full transition-transform duration-500 ${
-                  isFlipped ? 'rotate-y-180' : ''
-                }`}
+              <button
+                type="button"
+                onClick={() => toggleCard(card.id)}
+                aria-pressed={isFlipped}
+                className="perspective-1000 block min-h-[124px] w-full text-left focus:outline-none"
               >
-                {/* Front */}
                 <div
-                  className="backface-hidden absolute inset-0 flex flex-col justify-between rounded-3xl border-2 bg-white p-5 shadow-sm dark:bg-slate-900"
-                  style={{ borderColor: wasSeen ? theme.hex : undefined }}
+                  className={`preserve-3d relative min-h-[124px] w-full transition-transform duration-500 ${
+                    isFlipped ? 'rotate-y-180' : ''
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="rounded-full px-2.5 py-0.5 text-xs font-extrabold"
-                      style={{ backgroundColor: `${theme.hex}18`, color: theme.hex }}
-                    >
-                      {card.badge}
-                    </span>
-                    <div className="flex items-center gap-1.5">
+                  {/* Front */}
+                  <div
+                    className="backface-hidden absolute inset-0 flex items-center justify-between gap-3 rounded-2xl border-2 bg-slate-50/80 p-4 dark:bg-slate-800/70"
+                    style={{ borderColor: check ? theme.hex : undefined }}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-3xl leading-none">{card.emoji}</span>
+                      <div>
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                          Card {idx + 1}/3
+                        </div>
+                        <div className="text-lg font-black text-slate-900 dark:text-white">
+                          {card.title}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
                       {card.isInterpretationExample && <InterpretationBadge />}
-                      {wasSeen && <CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+                      <RotateCw className="h-4 w-4 text-slate-400" />
                     </div>
                   </div>
 
-                  <div>
-                    <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                      {card.title}
-                    </h3>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400">
-                    <RotateCw className="h-3.5 w-3.5" />
-                    {t.readStage.tapToFlip}
+                  {/* Back (max 2 short lines) */}
+                  <div
+                    className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col justify-center rounded-2xl p-4 text-white"
+                    style={{
+                      background: `linear-gradient(135deg, ${theme.hex}, ${theme.hexDark})`,
+                    }}
+                  >
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase text-white/80">
+                        {card.emoji} {card.title}
+                      </span>
+                      {card.isInterpretationExample && <InterpretationBadge />}
+                    </div>
+                    <p className="text-sm font-bold leading-snug">{card.line1}</p>
+                    <p className="mt-1 text-sm font-semibold text-white/90">{card.line2}</p>
                   </div>
                 </div>
+              </button>
 
-                {/* Back */}
-                <div
-                  className="backface-hidden rotate-y-180 absolute inset-0 flex flex-col justify-between rounded-3xl p-5 text-white shadow-md"
-                  style={{
-                    background: `linear-gradient(135deg, ${theme.hex}, ${theme.hexDark})`,
-                  }}
+              {/* Quick Check: Got it / Not sure */}
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCheck(card.id, 'got_it')}
+                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-sm font-black transition-all active:scale-95 ${
+                    check === 'got_it'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-white/80">
-                      {card.title}
-                    </span>
-                    {card.isInterpretationExample && <InterpretationBadge />}
-                  </div>
-
-                  <p className="text-sm font-semibold leading-relaxed text-white">{card.body}</p>
-
-                  <div className="flex items-center justify-between gap-2 border-t border-white/20 pt-2 text-xs font-bold text-white/90">
-                    <span>{card.takeaway}</span>
-                    <span className="shrink-0 opacity-75">{t.readStage.tapToReturn}</span>
-                  </div>
-                </div>
+                  <Check className="h-4 w-4" />
+                  {t.readStage.gotIt} 👍
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCheck(card.id, 'unsure')}
+                  className={`inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-sm font-black transition-all active:scale-95 ${
+                    check === 'unsure'
+                      ? 'bg-amber-500 text-white shadow-sm'
+                      : 'border border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  <HelpCircle className="h-4 w-4" />
+                  {t.readStage.notSure} 🤔
+                </button>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>
 
-      {/* Interactive Lab 1: Who decides? Dial */}
-      <div className="space-y-2">
-        <div className="px-1">
-          <h3 className="text-base font-black text-slate-900 dark:text-white">
-            {t.readStage.dialTitle}
-          </h3>
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            {t.readStage.dialSubtitle}
-          </p>
-        </div>
-        <WhoDecidesDial value={dialValue} onChange={setDialValue} />
-      </div>
-
-      {/* Interactive Lab 2: Which move fits? Mini-Game */}
-      <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h3 className="text-base font-black text-slate-900 dark:text-white">
-              {t.readStage.whichMoveTitle}
-            </h3>
-            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t.readStage.whichMoveSubtitle}
-            </p>
-          </div>
-          <InterpretationBadge />
-        </div>
-
-        <div className="space-y-2">
-          {t.whichMoveOptions.map((opt) => {
-            const picked = selectedMoveId === opt.id;
-            const matchTheme = PHILOSOPHY_THEMES[opt.matchesPhilosophy];
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(20);
-                  setSelectedMoveId(opt.id);
-                }}
-                className={`min-h-[52px] w-full rounded-2xl border-2 p-3.5 text-left text-sm font-semibold transition-all active:scale-99 ${
-                  picked
-                    ? 'text-white shadow-md'
-                    : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-                }`}
-                style={
-                  picked
-                    ? { backgroundColor: matchTheme.hex, borderColor: matchTheme.hex }
-                    : undefined
-                }
-              >
-                {opt.moveText}
-              </button>
-            );
-          })}
-        </div>
-
-        {selectedMove && (
-          <div
-            className="rounded-2xl border p-4 text-sm"
-            style={{
-              borderColor: `${PHILOSOPHY_THEMES[selectedMove.matchesPhilosophy].hex}55`,
-              backgroundColor: `${PHILOSOPHY_THEMES[selectedMove.matchesPhilosophy].hex}14`,
-            }}
-          >
-            <div
-              className="flex items-center gap-1.5 font-black"
-              style={{ color: PHILOSOPHY_THEMES[selectedMove.matchesPhilosophy].hex }}
-            >
-              <Sparkles className="h-4 w-4" />
-              {t.readStage.whichMoveCorrectPrefix}:{' '}
-              {t.philosophies[selectedMove.matchesPhilosophy].name}
-            </div>
-            <p className="mt-1 font-medium text-slate-700 dark:text-slate-200">
-              {selectedMove.explanation}
-            </p>
-            <p className="mt-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {t.readStage.whichMoveTryAnother}
-            </p>
-          </div>
-        )}
-      </div>
+      <button
+        type="button"
+        onClick={() => {
+          triggerHaptic(20);
+          onNext();
+        }}
+        className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
+        style={{ backgroundColor: theme.hex }}
+      >
+        <span>{t.readStage.nextButton}</span>
+        <ArrowRight className="h-5 w-5" />
+      </button>
     </div>
   );
 }

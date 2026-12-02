@@ -14,9 +14,9 @@ export type RuleTag = 'teacher_sets' | 'we_set_together' | 'students_decide';
 
 export type StageId = 'read' | 'decide' | 'build' | 'share' | 'exit';
 
-export type EntryVote = 'quiet' | 'buzzing';
-
 export type ReactionType = 'clap' | 'idea' | 'question';
+
+export type CardCheckStatus = 'got_it' | 'unsure';
 
 export interface TimerState {
   status: 'idle' | 'running' | 'paused' | 'ended';
@@ -33,58 +33,31 @@ export interface Student {
   joinedLate: boolean;
   connected: boolean;
   disconnectedAt: number | null;
-  cardsFlippedCount: number;
-  entryVote: EntryVote | null;
+  // Step 1: Read (3 cards)
+  cardChecks: Record<string, CardCheckStatus>;
+  // Step 2: Decide
+  decideMoveChoice: string | null;
+  decideDialChoice: RuleTag | null;
+  // Step 3: Build (pick 3 of 8, tag each, pick 1 of 4 risks)
+  buildRuleChoices: string[];
+  buildRuleTagVotes: Record<string, RuleTag>;
+  buildRiskChoice: string | null;
+  // Bonus quick-fire score
   score: number;
+  // Step 5: Exit ticket
   exitTicketSubmitted: boolean;
 }
 
-export interface RuleItem {
-  id: string;
-  text: string;
-  tag: RuleTag;
-  isInterpretationExample?: boolean;
-  authorName?: string;
-}
-
-export interface GroupIdea {
-  id: string; // `${stageId}:${studentId}`
-  stageId: 'decide' | 'build';
-  groupId: PhilosophyId;
-  studentId: string;
-  authorName: string;
-  text: string;
-  shared: boolean;
-  upvotes: string[];
-  downvotes: string[];
-  updatedAt: number;
-}
-
-export interface GroupProposal {
-  id: string;
-  stageId: 'decide' | 'build';
-  groupId: PhilosophyId;
-  authorId: string;
-  authorName: string;
-  kind: 'move' | 'stance' | 'rule' | 'risk';
-  text: string;
-  tag?: RuleTag;
-  upvotes: string[];
-  downvotes: string[];
-  accepted: boolean;
-  createdAt: number;
+export interface GroupTieBreakers {
+  decideMove?: string;
+  decideDial?: RuleTag;
+  buildRisk?: string;
+  buildRuleTags?: Record<string, RuleTag>;
 }
 
 export interface GroupWorkspace {
   groupId: PhilosophyId;
-  writerOverrides: Partial<Record<'decide' | 'build', string>>;
-  scenarioMoveId: string | null;
-  scenarioResponse: string;
-  scenarioAuthors: string[];
-  whoDecidesStance: RuleTag | null;
-  rules: RuleItem[];
-  risk: string;
-  riskAuthorName?: string;
+  tieBreakers: GroupTieBreakers;
   quickFireScore: number;
 }
 
@@ -112,7 +85,7 @@ export interface PresentationRating {
   fromGroupId: PhilosophyId;
   targetGroupId: PhilosophyId;
   stars: number;
-  note: string;
+  reaction?: ReactionType;
   updatedAt: number;
 }
 
@@ -121,7 +94,7 @@ export interface ExitTicketEntry {
   studentName: string;
   groupId: PhilosophyId;
   mix: Record<PhilosophyId, number>;
-  prompts: [string, string, string];
+  answers: [string, string, string];
   submittedAt: number;
 }
 
@@ -144,8 +117,6 @@ export interface RoomState {
   timer: TimerState;
   students: Record<string, Student>;
   groups: Record<PhilosophyId, GroupWorkspace>;
-  ideas: Record<string, GroupIdea>;
-  proposals: Record<string, GroupProposal>;
   quickFire: QuickFireState;
   activePresenterGroupId: PhilosophyId | null;
   ratings: Record<string, PresentationRating>;

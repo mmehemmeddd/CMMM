@@ -4,26 +4,21 @@ import path from 'node:path';
 import {
   PHILOSOPHY_ORDER,
   REACTION_COOLDOWN_MS,
-  SESSION_TOTAL_DURATION_MS,
   STAGE_DEFAULT_DURATION_MS,
   STAGE_ORDER,
   calculateQuickFirePoints,
-  canTakeOverWriter,
   computeRemainingMs,
   createInitialRoomState,
-  getGroupWriterId,
+  getNextStage,
   pickBalancedGroup,
   rebalanceGroups,
 } from '../shared/logic.js';
 import type {
-  EntryVote,
-  GroupIdea,
-  GroupProposal,
+  CardCheckStatus,
   PhilosophyId,
   ReactionEvent,
   ReactionType,
   RoomState,
-  RuleItem,
   RuleTag,
   StageId,
 } from '../shared/types.js';
@@ -54,19 +49,6 @@ export interface ActionResult {
   error?: string;
   broadcastState?: boolean;
   reactionEvent?: ReactionEvent;
-}
-
-export function sanitizeRoomForStudent(state: RoomState, viewerStudentId?: string): RoomState {
-  const maskedIdeas: Record<string, GroupIdea> = {};
-  for (const [id, idea] of Object.entries(state.ideas)) {
-    if (idea.shared || (viewerStudentId && idea.studentId === viewerStudentId)) {
-      maskedIdeas[id] = idea;
-    }
-  }
-  return {
-    ...state,
-    ideas: maskedIdeas,
-  };
 }
 
 export class RoomManager {
@@ -174,6 +156,57 @@ export class RoomManager {
     return room.hostSecret === hostSecret;
   }
 
+  /**
+   * Advances any active rooms whose current step timer has reached 0.
+   * Returns room codes that changed so the server can broadcast immediately.
+   */
+  tickAutoAdvance(nowMs: number = Date.now()): string[] {
+    const changedCodes: string[] = [];
+    for (const [code, stored] of this.rooms.entries()) {
+      const { state } = stored;
+      if (
+        !state.started ||
+        state.sessionEnded ||
+        state.sessionPaused ||
+        state.timer.status !== 'running' ||
+        state.timer.endsAtServerMs === null
+      ) {
+        continue;
+      }
+
+      if (nowMs >= state.timer.endsAtServerMs) {
+        const nextStage = getNextStage(state.stage);
+        if (nextStage) {
+          state.stage = nextStage;
+          const duration = STAGE_DEFAULT_DURATION_MS[nextStage];
+          state.timer = {
+            status: 'running',
+            durationMs: duration,
+            remainingMsAtPause: duration,
+            endsAtServerMs: nowMs + duration,
+          };
+          if (nextStage === 'share' && !state.activePresenterGroupId) {
+            state.activePresenterGroupId = 'essentialism';
+          }
+        } else {
+          state.sessionEnded = true;
+          state.timer = {
+            status: 'ended',
+            durationMs: state.timer.durationMs,
+            remainingMsAtPause: 0,
+            endsAtServerMs: null,
+          };
+        }
+        changedCodes.push(code);
+      }
+    }
+
+    if (changedCodes.length > 0) {
+      this.schedulePersist();
+    }
+    return changedCodes;
+  }
+
   joinActiveStudent(
     rawName: string,
     existingStudentId?: string,
@@ -187,13 +220,6 @@ export class RoomManager {
     return this.joinStudent(active.state.code, rawName, existingStudentId, deviceToken, nowMs);
   }
 
-  /**
-   * Joins a student by unique display name.
-   * - If the name already exists AND the device presents a matching token or studentId,
-   *   restores that student's exact group and answers.
-   * - If the name is taken by a different device/person, rejects with NAME_TAKEN.
-   * - New students are immediately placed in the smallest group (random tie-break).
-   */
   joinStudent(
     code: string,
     rawName: string,
@@ -238,7 +264,6 @@ export class RoomManager {
       };
     }
 
-    // New unique student: immediately assign to smallest group (random tie-break)
     const studentId = crypto.randomUUID();
     const newToken = crypto.randomUUID();
     const groupId = pickBalancedGroup(room.state.students, (max) => crypto.randomInt(0, max));
@@ -251,8 +276,12 @@ export class RoomManager {
       joinedLate: room.state.started,
       connected: true,
       disconnectedAt: null,
-      cardsFlippedCount: 0,
-      entryVote: null,
+      cardChecks: {},
+      decideMoveChoice: null,
+      decideDialChoice: null,
+      buildRuleChoices: [],
+      buildRuleTagVotes: {},
+      buildRiskChoice: null,
       score: 0,
       exitTicketSubmitted: false,
     };
@@ -308,12 +337,38 @@ export class RoomManager {
         state.sessionEnded = false;
         state.sessionPaused = false;
         state.stage = 'read';
+        const duration = STAGE_DEFAULT_DURATION_MS.read;
         state.timer = {
           status: 'running',
-          durationMs: SESSION_TOTAL_DURATION_MS,
-          remainingMsAtPause: SESSION_TOTAL_DURATION_MS,
-          endsAtServerMs: nowMs + SESSION_TOTAL_DURATION_MS,
+          durationMs: duration,
+          remainingMsAtPause: duration,
+          endsAtServerMs: nowMs + duration,
         };
+        this.schedulePersist();
+        return { ok: true, broadcastState: true };
+      }
+
+      case 'TEACHER_SKIP_STEP': {
+        const nextStage = getNextStage(state.stage);
+        if (!nextStage) {
+          state.sessionEnded = true;
+          state.timer.status = 'ended';
+          state.timer.remainingMsAtPause = 0;
+          state.timer.endsAtServerMs = null;
+        } else {
+          state.started = true;
+          state.stage = nextStage;
+          const duration = STAGE_DEFAULT_DURATION_MS[nextStage];
+          state.timer = {
+            status: state.sessionPaused ? 'paused' : 'running',
+            durationMs: duration,
+            remainingMsAtPause: duration,
+            endsAtServerMs: state.sessionPaused ? null : nowMs + duration,
+          };
+          if (nextStage === 'share' && !state.activePresenterGroupId) {
+            state.activePresenterGroupId = 'essentialism';
+          }
+        }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -333,7 +388,16 @@ export class RoomManager {
         if (!STAGE_ORDER.includes(nextStage)) {
           return { ok: false, error: 'INVALID_STAGE' };
         }
+        state.started = true;
+        state.sessionEnded = false;
         state.stage = nextStage;
+        const duration = STAGE_DEFAULT_DURATION_MS[nextStage];
+        state.timer = {
+          status: state.sessionPaused ? 'paused' : 'running',
+          durationMs: duration,
+          remainingMsAtPause: duration,
+          endsAtServerMs: state.sessionPaused ? null : nowMs + duration,
+        };
         if (nextStage === 'share' && !state.activePresenterGroupId) {
           state.activePresenterGroupId = 'essentialism';
         }
@@ -359,7 +423,7 @@ export class RoomManager {
       case 'TEACHER_REBALANCE_GROUPS': {
         rebalanceGroups(state.students, (max) => crypto.randomInt(0, max));
         for (const id of PHILOSOPHY_ORDER) {
-          state.groups[id].writerOverrides = {};
+          state.groups[id].tieBreakers = {};
         }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
@@ -388,14 +452,7 @@ export class RoomManager {
         if (!state.students[studentId] || !PHILOSOPHY_ORDER.includes(groupId)) {
           return { ok: false, error: 'INVALID_MOVE' };
         }
-        const prevGroupId = state.students[studentId].groupId;
         state.students[studentId].groupId = groupId;
-        // Clear writer override if moved out
-        for (const step of ['decide', 'build'] as const) {
-          if (state.groups[prevGroupId].writerOverrides[step] === studentId) {
-            delete state.groups[prevGroupId].writerOverrides[step];
-          }
-        }
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -433,7 +490,7 @@ export class RoomManager {
           timer.remainingMsAtPause = 0;
           timer.endsAtServerMs = null;
         } else if (command === 'reset') {
-          const def = state.started ? SESSION_TOTAL_DURATION_MS : STAGE_DEFAULT_DURATION_MS[state.stage];
+          const def = STAGE_DEFAULT_DURATION_MS[state.stage];
           state.timer = {
             status: 'idle',
             durationMs: def,
@@ -454,13 +511,6 @@ export class RoomManager {
           return { ok: false, error: 'INVALID_GROUP' };
         }
         state.activePresenterGroupId = groupId;
-        const duration = STAGE_DEFAULT_DURATION_MS.share;
-        state.timer = {
-          status: payload.autoStart ? 'running' : 'idle',
-          durationMs: duration,
-          remainingMsAtPause: duration,
-          endsAtServerMs: payload.autoStart ? nowMs + duration : null,
-        };
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -520,166 +570,86 @@ export class RoomManager {
     const { state } = stored;
 
     switch (type) {
-      case 'STUDENT_ENTRY_VOTE': {
-        const vote = String(payload.vote ?? '') as EntryVote;
-        if (vote !== 'quiet' && vote !== 'buzzing') {
-          return { ok: false, error: 'INVALID_VOTE' };
+      case 'STUDENT_CARD_CHECK': {
+        const cardId = String(payload.cardId ?? '').slice(0, 32);
+        const status = String(payload.status ?? '') as CardCheckStatus;
+        if (!cardId || (status !== 'got_it' && status !== 'unsure')) {
+          return { ok: false, error: 'INVALID_CARD_CHECK' };
         }
-        student.entryVote = vote;
+        student.cardChecks[cardId] = status;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'STUDENT_CARDS_PROGRESS': {
-        const count = Math.max(0, Math.min(3, Math.floor(Number(payload.count ?? 0))));
-        student.cardsFlippedCount = Math.max(student.cardsFlippedCount, count);
+      case 'STUDENT_DECIDE_MOVE': {
+        const choiceId = String(payload.choiceId ?? '').slice(0, 32);
+        if (!choiceId) return { ok: false, error: 'INVALID_CHOICE' };
+        student.decideMoveChoice = choiceId;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'STUDENT_TAKEOVER_WRITER': {
-        const stageId = String(payload.stageId ?? '') as 'decide' | 'build';
-        if (stageId !== 'decide' && stageId !== 'build') {
-          return { ok: false, error: 'INVALID_STAGE' };
+      case 'STUDENT_DECIDE_DIAL': {
+        const tag = String(payload.tag ?? '') as RuleTag;
+        if (tag !== 'teacher_sets' && tag !== 'we_set_together' && tag !== 'students_decide') {
+          return { ok: false, error: 'INVALID_TAG' };
         }
-        if (!canTakeOverWriter(state, student.groupId, stageId, nowMs)) {
-          return { ok: false, error: 'WRITER_STILL_ACTIVE' };
-        }
-        state.groups[student.groupId].writerOverrides[stageId] = student.id;
+        student.decideDialChoice = tag;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'STUDENT_SAVE_IDEA': {
-        const stageId = String(payload.stageId ?? '') as 'decide' | 'build';
-        if (stageId !== 'decide' && stageId !== 'build') {
-          return { ok: false, error: 'INVALID_STAGE' };
-        }
-        const text = String(payload.text ?? '').trim().slice(0, 320);
-        const shared = Boolean(payload.shared);
-        const ideaId = `${stageId}:${student.id}`;
-        const existing = state.ideas[ideaId];
-
-        state.ideas[ideaId] = {
-          id: ideaId,
-          stageId,
-          groupId: student.groupId,
-          studentId: student.id,
-          authorName: student.name,
-          text,
-          shared: existing?.shared ? true : shared,
-          upvotes: existing?.upvotes ?? [],
-          downvotes: existing?.downvotes ?? [],
-          updatedAt: nowMs,
-        };
+      case 'STUDENT_BUILD_RULES': {
+        const rawIds = Array.isArray(payload.ruleIds) ? payload.ruleIds : [];
+        const unique = Array.from(new Set(rawIds.map((r) => String(r).slice(0, 32)).filter(Boolean)));
+        student.buildRuleChoices = unique.slice(0, 3);
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'STUDENT_SUBMIT_PROPOSAL': {
-        const stageId = String(payload.stageId ?? '') as 'decide' | 'build';
-        if (stageId !== 'decide' && stageId !== 'build') {
-          return { ok: false, error: 'INVALID_STAGE' };
+      case 'STUDENT_BUILD_RULE_TAG': {
+        const ruleId = String(payload.ruleId ?? '').slice(0, 32);
+        const tag = String(payload.tag ?? '') as RuleTag;
+        if (!ruleId || (tag !== 'teacher_sets' && tag !== 'we_set_together' && tag !== 'students_decide')) {
+          return { ok: false, error: 'INVALID_RULE_TAG' };
         }
-        const kind = String(payload.kind ?? '') as GroupProposal['kind'];
-        if (!['move', 'stance', 'rule', 'risk'].includes(kind)) {
-          return { ok: false, error: 'INVALID_PROPOSAL_KIND' };
-        }
-        const text = String(payload.text ?? '').trim().slice(0, 280);
-        if (!text) return { ok: false, error: 'EMPTY_PROPOSAL' };
-
-        const propId = crypto.randomUUID();
-        const tag = payload.tag as RuleTag | undefined;
-        state.proposals[propId] = {
-          id: propId,
-          stageId,
-          groupId: student.groupId,
-          authorId: student.id,
-          authorName: student.name,
-          kind,
-          text,
-          tag:
-            tag === 'teacher_sets' || tag === 'we_set_together' || tag === 'students_decide'
-              ? tag
-              : undefined,
-          upvotes: [student.id],
-          downvotes: [],
-          accepted: false,
-          createdAt: nowMs,
-        };
+        student.buildRuleTagVotes[ruleId] = tag;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'STUDENT_VOTE_ITEM': {
-        const targetType = String(payload.targetType ?? '');
-        const targetId = String(payload.targetId ?? '');
-        const vote = String(payload.vote ?? '');
-        if (vote !== 'up' && vote !== 'down') return { ok: false, error: 'INVALID_VOTE' };
-
-        const item =
-          targetType === 'idea'
-            ? state.ideas[targetId]
-            : targetType === 'proposal'
-            ? state.proposals[targetId]
-            : undefined;
-
-        if (!item || item.groupId !== student.groupId) {
-          return { ok: false, error: 'ITEM_NOT_FOUND' };
-        }
-
-        const alreadyUp = item.upvotes.includes(student.id);
-        const alreadyDown = item.downvotes.includes(student.id);
-        item.upvotes = item.upvotes.filter((id) => id !== student.id);
-        item.downvotes = item.downvotes.filter((id) => id !== student.id);
-
-        if (vote === 'up' && !alreadyUp) {
-          item.upvotes.push(student.id);
-        } else if (vote === 'down' && !alreadyDown) {
-          item.downvotes.push(student.id);
-        }
-
+      case 'STUDENT_BUILD_RISK': {
+        const riskId = String(payload.riskId ?? '').slice(0, 32);
+        if (!riskId) return { ok: false, error: 'INVALID_RISK' };
+        student.buildRiskChoice = riskId;
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
 
-      case 'GROUP_UPDATE_DECIDE': {
-        const writerId = getGroupWriterId(state, student.groupId, 'decide', nowMs);
-        if (writerId && writerId !== student.id) {
-          return { ok: false, error: 'NOT_WRITER' };
-        }
-
+      case 'STUDENT_TIEBREAK': {
+        const field = String(payload.field ?? '');
         const group = state.groups[student.groupId];
-        if (payload.whoDecidesStance !== undefined) {
-          const stance = payload.whoDecidesStance as RuleTag | null;
-          if (
-            stance === null ||
-            stance === 'teacher_sets' ||
-            stance === 'we_set_together' ||
-            stance === 'students_decide'
-          ) {
-            group.whoDecidesStance = stance;
+        if (field === 'decideMove') {
+          group.tieBreakers.decideMove = String(payload.value ?? '').slice(0, 32);
+        } else if (field === 'decideDial') {
+          const val = String(payload.value ?? '') as RuleTag;
+          if (val === 'teacher_sets' || val === 'we_set_together' || val === 'students_decide') {
+            group.tieBreakers.decideDial = val;
           }
-        }
-        if (payload.scenarioMoveId !== undefined) {
-          group.scenarioMoveId = payload.scenarioMoveId ? String(payload.scenarioMoveId) : null;
-        }
-        if (payload.scenarioResponse !== undefined) {
-          group.scenarioResponse = String(payload.scenarioResponse ?? '').slice(0, 400);
-          const author = payload.mergedFromAuthor
-            ? String(payload.mergedFromAuthor).slice(0, 32)
-            : student.name;
-          if (!group.scenarioAuthors.includes(author)) {
-            group.scenarioAuthors.push(author);
+        } else if (field === 'buildRisk') {
+          group.tieBreakers.buildRisk = String(payload.value ?? '').slice(0, 32);
+        } else if (field === 'buildRuleTag') {
+          const ruleId = String(payload.ruleId ?? '').slice(0, 32);
+          const val = String(payload.value ?? '') as RuleTag;
+          if (ruleId && (val === 'teacher_sets' || val === 'we_set_together' || val === 'students_decide')) {
+            group.tieBreakers.buildRuleTags = {
+              ...(group.tieBreakers.buildRuleTags ?? {}),
+              [ruleId]: val,
+            };
           }
+        } else {
+          return { ok: false, error: 'INVALID_TIEBREAK' };
         }
-        if (payload.acceptProposalId) {
-          const prop = state.proposals[String(payload.acceptProposalId)];
-          if (prop && prop.groupId === student.groupId) {
-            prop.accepted = true;
-          }
-        }
-
         this.schedulePersist();
         return { ok: true, broadcastState: true };
       }
@@ -718,58 +688,17 @@ export class RoomManager {
         return { ok: true, broadcastState: true };
       }
 
-      case 'GROUP_UPDATE_BUILD': {
-        const writerId = getGroupWriterId(state, student.groupId, 'build', nowMs);
-        if (writerId && writerId !== student.id) {
-          return { ok: false, error: 'NOT_WRITER' };
-        }
-
-        const group = state.groups[student.groupId];
-        if (Array.isArray(payload.rules)) {
-          const cleanRules: RuleItem[] = payload.rules
-            .slice(0, 3)
-            .map((raw, idx) => {
-              const item = raw as Partial<RuleItem>;
-              const tag: RuleTag =
-                item.tag === 'teacher_sets' ||
-                item.tag === 'we_set_together' ||
-                item.tag === 'students_decide'
-                  ? item.tag
-                  : 'we_set_together';
-              return {
-                id: String(item.id || `rule-${idx}-${nowMs}`),
-                text: String(item.text || '').trim().slice(0, 200),
-                tag,
-                isInterpretationExample: Boolean(item.isInterpretationExample),
-                authorName: item.authorName ? String(item.authorName).slice(0, 32) : student.name,
-              };
-            })
-            .filter((r) => r.text.length > 0);
-          group.rules = cleanRules;
-        }
-        if (payload.risk !== undefined) {
-          group.risk = String(payload.risk ?? '').slice(0, 300);
-          group.riskAuthorName = payload.riskAuthorName
-            ? String(payload.riskAuthorName).slice(0, 32)
-            : student.name;
-        }
-        if (payload.acceptProposalId) {
-          const prop = state.proposals[String(payload.acceptProposalId)];
-          if (prop && prop.groupId === student.groupId) {
-            prop.accepted = true;
-          }
-        }
-        this.schedulePersist();
-        return { ok: true, broadcastState: true };
-      }
-
       case 'STUDENT_RATE_PRESENTATION': {
         const targetGroupId = String(payload.targetGroupId ?? '') as PhilosophyId;
         if (!PHILOSOPHY_ORDER.includes(targetGroupId)) {
           return { ok: false, error: 'INVALID_GROUP' };
         }
         const stars = Math.max(1, Math.min(5, Math.round(Number(payload.stars ?? 5))));
-        const note = String(payload.note ?? '').trim().slice(0, 280);
+        const reactionRaw = payload.reaction ? String(payload.reaction) : undefined;
+        const reaction: ReactionType | undefined =
+          reactionRaw === 'clap' || reactionRaw === 'idea' || reactionRaw === 'question'
+            ? reactionRaw
+            : undefined;
         const key = `${studentId}:${targetGroupId}`;
         state.ratings[key] = {
           studentId,
@@ -777,7 +706,7 @@ export class RoomManager {
           fromGroupId: student.groupId,
           targetGroupId,
           stars,
-          note,
+          reaction,
           updatedAt: nowMs,
         };
         this.schedulePersist();
@@ -812,11 +741,11 @@ export class RoomManager {
           const val = Number(rawMix[id] ?? 50);
           mix[id] = Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : 50;
         }
-        const rawPrompts = Array.isArray(payload.prompts) ? payload.prompts : [];
-        const prompts: [string, string, string] = [
-          String(rawPrompts[0] ?? '').trim().slice(0, 280),
-          String(rawPrompts[1] ?? '').trim().slice(0, 280),
-          String(rawPrompts[2] ?? '').trim().slice(0, 280),
+        const rawAnswers = Array.isArray(payload.answers) ? payload.answers : [];
+        const answers: [string, string, string] = [
+          String(rawAnswers[0] ?? '').slice(0, 64),
+          String(rawAnswers[1] ?? '').slice(0, 64),
+          String(rawAnswers[2] ?? '').slice(0, 64),
         ];
 
         state.exitTickets[studentId] = {
@@ -824,7 +753,7 @@ export class RoomManager {
           studentName: student.name,
           groupId: student.groupId,
           mix,
-          prompts,
+          answers,
           submittedAt: nowMs,
         };
         student.exitTicketSubmitted = true;

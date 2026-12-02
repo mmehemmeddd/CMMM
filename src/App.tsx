@@ -424,24 +424,24 @@ export function App() {
         onInstall={triggerInstall}
       />
 
-      <main className="mx-auto max-w-4xl px-4 pb-16 pt-6 sm:px-6">
-        {/* Hero */}
-        <div className="mb-6 rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-800 p-6 text-white shadow-lg sm:p-8">
-          <div className="flex flex-wrap items-center gap-2">
+      <main className="mx-auto max-w-4xl px-4 pb-16 pt-5 sm:px-6">
+        {/* Compact Hero */}
+        <div className="mb-5 rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-800 p-5 text-white shadow-lg">
+          <div className="flex flex-wrap items-center gap-1.5">
             {PHILOSOPHY_ORDER.map((id) => (
               <span
                 key={id}
-                className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-extrabold backdrop-blur"
+                className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-extrabold"
                 style={{ borderLeft: `4px solid ${PHILOSOPHY_THEMES[id].hex}` }}
               >
                 {t.philosophies[id].shortName}
               </span>
             ))}
           </div>
-          <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">
+          <h1 className="mt-2.5 text-2xl font-black tracking-tight sm:text-3xl">
             {t.landing.headline}
           </h1>
-          <p className="mt-2 max-w-2xl text-sm font-medium text-indigo-100 sm:text-base">
+          <p className="mt-1 text-sm font-medium text-indigo-100">
             {t.landing.tagline}
           </p>
         </div>
@@ -455,38 +455,30 @@ export function App() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {/* Student Join Card — ONE Field + ONE Button */}
           <form
             onSubmit={handleStudentJoin}
             className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
           >
             <div>
-              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
-                <UserPlus className="h-5 w-5" />
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  {t.landing.studentCardTitle}
-                </h2>
-              </div>
-              <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t.landing.studentCardDesc}
-              </p>
-
-              {/* Live status pill */}
-              <div className="mt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+                  <UserPlus className="h-5 w-5" />
+                  <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                    {t.landing.studentCardTitle}
+                  </h2>
+                </div>
                 {hasLiveRoom ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-extrabold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {t.landing.liveRoomReady}{' '}
-                    {activeInfo?.active
-                      ? `(${activeInfo.joinedCount}/${activeInfo.expectedStudents})`
-                      : ''}
-                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                    <CheckCircle2 className="h-3 w-3" />
+                    {t.landing.liveRoomReady}
+                  </span>
                 ) : (
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-extrabold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                    <Clock className="h-3.5 w-3.5" />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+                    <Clock className="h-3 w-3" />
                     {t.landing.noLiveClassRightNow}
-                  </div>
+                  </span>
                 )}
               </div>
 
@@ -513,32 +505,20 @@ export function App() {
             <button
               type="submit"
               disabled={busy}
-              className="mt-5 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-base font-black text-white shadow-md hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50"
+              className="mt-4 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 text-base font-black text-white shadow-md hover:bg-indigo-500 active:scale-[0.98] disabled:opacity-50"
             >
               <Sparkles className="h-5 w-5" />
               {t.landing.joinButton}
             </button>
           </form>
 
-          {/* Teacher Host Card */}
+          {/* Compact Teacher Host Card */}
           <div className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div>
-              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-                <Presentation className="h-5 w-5" />
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  {t.landing.teacherCardTitle}
-                </h2>
-              </div>
-              <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
-                {t.landing.teacherCardDesc}
-              </p>
-
-              <div className="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-4 text-xs font-medium leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-300">
-                <p>{t.app.attribution}</p>
-                <p className="mt-2 font-bold text-amber-700 dark:text-amber-300">
-                  {t.app.interpretationNotice}
-                </p>
-              </div>
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+              <Presentation className="h-5 w-5" />
+              <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                {t.landing.teacherCardTitle}
+              </h2>
             </div>
 
             <button

@@ -1,447 +1,356 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { ArrowRight, Check, Gamepad2 } from 'lucide-react';
 import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  TouchSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  arrayMove,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  GripVertical,
-  Lock,
-  Plus,
-  Trash2,
-} from 'lucide-react';
-import { PHILOSOPHY_THEMES, getGroupWriterId } from '../../../shared/logic';
-import type {
-  GroupIdea,
-  GroupProposal,
-  RoomState,
-  RuleItem,
-  RuleTag,
-  Student,
-} from '../../../shared/types';
+  PHILOSOPHY_THEMES,
+  getGroupBuildRiskTally,
+  getGroupBuildRulesSummary,
+  getGroupRuleTagTally,
+  getTieBreakerStudentId,
+} from '../../../shared/logic';
+import type { PhilosophyId, RoomState, RuleTag, Student } from '../../../shared/types';
 import { getTranslations } from '../../i18n';
 import { celebrateMilestone, triggerHaptic } from '../../utils/feedback';
-import { GroupCollaborationPanel } from '../GroupCollaborationPanel';
 import { InterpretationBadge } from '../InterpretationBadge';
+import { QuickFireGame } from '../QuickFireGame';
 
 interface Stage4BuildProps {
   room: RoomState;
   me: Student;
   clockOffsetMs: number;
-  onUpdateBuild: (patch: {
-    rules?: RuleItem[];
-    risk?: string;
-    riskAuthorName?: string;
-    acceptProposalId?: string;
-  }) => void;
-  onSaveIdea: (text: string, shared: boolean) => void;
-  onSubmitProposal: (kind: GroupProposal['kind'], text: string, tag?: RuleTag) => void;
-  onVoteItem: (targetType: 'idea' | 'proposal', targetId: string, vote: 'up' | 'down') => void;
-  onTakeOverWriter: () => void;
+  onSelectRules: (ruleIds: string[]) => void;
+  onVoteRuleTag: (ruleId: string, tag: RuleTag) => void;
+  onVoteRisk: (riskId: string) => void;
+  onTieBreak: (
+    field: 'buildRisk' | 'buildRuleTag',
+    value: string,
+    ruleId?: string
+  ) => void;
+  onQuickFireAnswer: (choice: PhilosophyId) => void;
+  onNextStage: () => void;
 }
 
 const TAG_OPTIONS: RuleTag[] = ['teacher_sets', 'we_set_together', 'students_decide'];
-
-function SortableRuleRow({
-  rule,
-  index,
-  total,
-  accentHex,
-  canEdit,
-  onChangeTag,
-  onMoveUp,
-  onMoveDown,
-  onRemove,
-}: {
-  rule: RuleItem;
-  index: number;
-  total: number;
-  accentHex: string;
-  canEdit: boolean;
-  onChangeTag: (tag: RuleTag) => void;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
-  onRemove: () => void;
-}) {
-  const t = getTranslations();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: rule.id, disabled: !canEdit });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`rounded-2xl border-2 bg-white p-3.5 shadow-sm dark:bg-slate-900 ${
-        isDragging ? 'z-20 border-indigo-500 shadow-xl opacity-95' : 'border-slate-200 dark:border-slate-700'
-      }`}
-    >
-      <div className="flex items-start gap-2">
-        {canEdit && (
-          <button
-            type="button"
-            {...attributes}
-            {...listeners}
-            aria-label="Drag to reorder"
-            className="mt-0.5 flex h-12 w-10 shrink-0 cursor-grab items-center justify-center rounded-xl bg-slate-100 text-slate-500 active:cursor-grabbing dark:bg-slate-800 dark:text-slate-300"
-          >
-            <GripVertical className="h-5 w-5" />
-          </button>
-        )}
-
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-black text-white"
-              style={{ backgroundColor: accentHex }}
-            >
-              {index + 1}
-            </span>
-            {rule.authorName && (
-              <span className="text-[11px] font-bold text-slate-500">
-                {t.groupWork.writtenBy} {rule.authorName}
-              </span>
-            )}
-            {rule.isInterpretationExample && <InterpretationBadge />}
-          </div>
-          <p className="mt-1.5 text-sm font-bold leading-snug text-slate-900 dark:text-white">
-            {rule.text}
-          </p>
-        </div>
-
-        {canEdit && (
-          <div className="flex shrink-0 flex-col gap-1">
-            <div className="flex gap-1">
-              <button
-                type="button"
-                disabled={index === 0}
-                onClick={onMoveUp}
-                aria-label={t.buildStage.moveUp}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                disabled={index === total - 1}
-                onClick={onMoveDown}
-                aria-label={t.buildStage.moveDown}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 disabled:opacity-30 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-              >
-                <ArrowDown className="h-4 w-4" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={onRemove}
-              aria-label={t.buildStage.removeRule}
-              className="flex h-10 w-full items-center justify-center rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 dark:bg-rose-950/60 dark:text-rose-400"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-3 grid grid-cols-3 gap-1.5">
-        {TAG_OPTIONS.map((tag) => {
-          const active = rule.tag === tag;
-          return (
-            <button
-              key={tag}
-              type="button"
-              disabled={!canEdit}
-              onClick={() => {
-                triggerHaptic(14);
-                onChangeTag(tag);
-              }}
-              className={`min-h-[44px] rounded-xl px-2 py-1.5 text-[11px] font-extrabold transition-all disabled:opacity-80 ${
-                active
-                  ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-900'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              {t.ruleTags[tag]}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 export function Stage4Build({
   room,
   me,
   clockOffsetMs,
-  onUpdateBuild,
-  onSaveIdea,
-  onSubmitProposal,
-  onVoteItem,
-  onTakeOverWriter,
+  onSelectRules,
+  onVoteRuleTag,
+  onVoteRisk,
+  onTieBreak,
+  onQuickFireAnswer,
+  onNextStage,
 }: Stage4BuildProps) {
   const t = getTranslations();
-  const groupId = me.groupId;
-  const group = room.groups[groupId];
-  const theme = PHILOSOPHY_THEMES[groupId];
-  const phil = t.philosophies[groupId];
+  const [subStep, setSubStep] = useState<'rules' | 'tags' | 'risk'>('rules');
+  const [showBonus, setShowBonus] = useState(false);
+  const [bonusPick, setBonusPick] = useState<string | null>(null);
 
-  const writerId = getGroupWriterId(room, groupId, 'build', Date.now() + clockOffsetMs);
-  const isWriter = writerId === me.id;
+  const theme = PHILOSOPHY_THEMES[me.groupId];
+  const rulesSummary = getGroupBuildRulesSummary(room, me.groupId);
+  const riskTally = getGroupBuildRiskTally(room, me.groupId);
+  const tieBreakerId = getTieBreakerStudentId(room, me.groupId, 2);
+  const canBreakTie = tieBreakerId === me.id;
 
-  const [rules, setRules] = useState<RuleItem[]>(group.rules);
-  const [customRuleText, setCustomRuleText] = useState('');
-  const [riskDraft, setRiskDraft] = useState(group.risk);
-  const [celebrated3, setCelebrated3] = useState(false);
+  const chosenRuleIds =
+    rulesSummary.topRules.length > 0 ? rulesSummary.topRules : me.buildRuleChoices;
 
-  useEffect(() => {
-    setRules(group.rules);
-  }, [group.rules]);
-
-  useEffect(() => {
-    setRiskDraft(group.risk);
-  }, [group.risk]);
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 140, tolerance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
-
-  const commitRules = (next: RuleItem[], acceptProposalId?: string) => {
-    if (!isWriter) return;
-    const capped = next.slice(0, 3);
-    setRules(capped);
-    onUpdateBuild({ rules: capped, acceptProposalId });
-    if (capped.length === 3 && !celebrated3) {
-      setCelebrated3(true);
-      celebrateMilestone([theme.hex]);
+  const toggleRule = (ruleId: string) => {
+    triggerHaptic(18);
+    const current = me.buildRuleChoices;
+    if (current.includes(ruleId)) {
+      onSelectRules(current.filter((id) => id !== ruleId));
+    } else if (current.length < 3) {
+      const next = [...current, ruleId];
+      onSelectRules(next);
+      if (next.length === 3) {
+        celebrateMilestone([theme.hex]);
+      }
     }
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    if (!isWriter) return;
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const oldIndex = rules.findIndex((r) => r.id === active.id);
-    const newIndex = rules.findIndex((r) => r.id === over.id);
-    if (oldIndex === -1 || newIndex === -1) return;
-    triggerHaptic(16);
-    commitRules(arrayMove(rules, oldIndex, newIndex));
-  };
+  if (subStep === 'rules') {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className="rounded-full px-3 py-0.5 text-xs font-black text-white"
+              style={{ backgroundColor: theme.hex }}
+            >
+              {t.buildStage.q1Title}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <InterpretationBadge />
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-black dark:bg-slate-800">
+                {me.buildRuleChoices.length}/3
+              </span>
+            </div>
+          </div>
 
-  const defaultTagForGroup: RuleTag =
-    groupId === 'essentialism'
-      ? 'teacher_sets'
-      : groupId === 'existentialism'
-      ? 'students_decide'
-      : 'we_set_together';
+          <p className="mt-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.buildStage.q1Example}
+          </p>
 
-  const addRule = (
-    text: string,
-    tag: RuleTag,
-    isInterpretationExample = false,
-    authorName = me.name,
-    acceptProposalId?: string
-  ) => {
-    if (!isWriter) return;
-    const clean = text.trim();
-    if (!clean || rules.length >= 3) return;
-    triggerHaptic(20);
-    const newRule: RuleItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      text: clean,
-      tag,
-      isInterpretationExample,
-      authorName,
-    };
-    commitRules([...rules, newRule], acceptProposalId);
-  };
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {t.readyRules.map((rule) => {
+              const selected = me.buildRuleChoices.includes(rule.id);
+              const votes = rulesSummary.counts[rule.id] ?? 0;
+              const inTop3 = rulesSummary.topRules.includes(rule.id);
+              const disabled = !selected && me.buildRuleChoices.length >= 3;
 
-  const moveRule = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= rules.length) return;
-    triggerHaptic(14);
-    commitRules(arrayMove(rules, index, target));
-  };
+              return (
+                <button
+                  key={rule.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => toggleRule(rule.id)}
+                  className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border-2 px-3.5 py-2.5 text-left text-sm font-extrabold transition-all active:scale-[0.98] disabled:opacity-45 ${
+                    selected
+                      ? 'text-white shadow-md'
+                      : inTop3
+                      ? 'border-emerald-400 bg-emerald-50/70 text-slate-900 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                  }`}
+                  style={
+                    selected
+                      ? { backgroundColor: theme.hex, borderColor: theme.hex }
+                      : undefined
+                  }
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-lg leading-none">{rule.emoji}</span>
+                    <span>{rule.text}</span>
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {votes > 0 && (
+                      <span className="rounded-full bg-black/15 px-2 py-0.5 font-mono text-[11px] font-black">
+                        {votes}
+                      </span>
+                    )}
+                    {selected && <Check className="h-4 w-4" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-  const handleMergeIdea = (idea: GroupIdea) => {
-    addRule(idea.text, defaultTagForGroup, false, idea.authorName);
-  };
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic(18);
+            setSubStep('tags');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
+          style={{ backgroundColor: theme.hex }}
+        >
+          <span>{t.buildStage.nextToTag}</span>
+          <ArrowRight className="h-5 w-5" />
+        </button>
+      </div>
+    );
+  }
 
-  const handleAcceptProposal = (prop: GroupProposal) => {
-    if (prop.kind === 'risk') {
-      setRiskDraft(prop.text);
-      onUpdateBuild({
-        risk: prop.text,
-        riskAuthorName: prop.authorName,
-        acceptProposalId: prop.id,
-      });
-    } else {
-      addRule(
-        prop.text,
-        prop.tag ?? defaultTagForGroup,
-        false,
-        prop.authorName,
-        prop.id
-      );
-    }
-  };
+  if (subStep === 'tags') {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <span
+            className="inline-block rounded-full px-3 py-0.5 text-xs font-black text-white"
+            style={{ backgroundColor: theme.hex }}
+          >
+            {t.buildStage.q2Title}
+          </span>
+          <p className="mt-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            {t.buildStage.q2Example}
+          </p>
+
+          {chosenRuleIds.length === 0 ? (
+            <p className="mt-4 rounded-2xl bg-slate-50 p-4 text-center text-sm font-bold text-slate-500 dark:bg-slate-800">
+              Go back and tap up to 3 rules first.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {chosenRuleIds.map((ruleId, idx) => {
+                const ruleObj = t.readyRules.find((r) => r.id === ruleId);
+                if (!ruleObj) return null;
+                const tagTally = getGroupRuleTagTally(
+                  room,
+                  me.groupId,
+                  ruleId,
+                  ruleObj.defaultTag
+                );
+                const myTag = me.buildRuleTagVotes[ruleId];
+
+                return (
+                  <div
+                    key={ruleId}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/60"
+                  >
+                    <div className="flex items-center gap-2 text-sm font-black text-slate-900 dark:text-white">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs text-white"
+                        style={{ backgroundColor: theme.hex }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span>
+                        {ruleObj.emoji} {ruleObj.text}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                      {TAG_OPTIONS.map((tag) => {
+                        const active = myTag === tag;
+                        const votes = tagTally.counts[tag] ?? 0;
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic(16);
+                              onVoteRuleTag(ruleId, tag);
+                            }}
+                            className={`min-h-[48px] rounded-xl px-1.5 py-1 text-[11px] font-extrabold transition-all ${
+                              active
+                                ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-900'
+                                : 'bg-white text-slate-700 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700'
+                            }`}
+                          >
+                            <div>{t.ruleTags[tag]}</div>
+                            {votes > 0 && (
+                              <div className="font-mono text-[10px] opacity-75">{votes}</div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {tagTally.isTied && canBreakTie && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-black text-amber-700">
+                          {t.studentShell.breakTie}
+                        </span>
+                        {tagTally.tiedOptions.map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => onTieBreak('buildRuleTag', tag, ruleId)}
+                            className="min-h-[36px] rounded-lg bg-amber-600 px-2.5 text-[11px] font-black text-white"
+                          >
+                            {t.ruleTags[tag]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setSubStep('rules')}
+            className="min-h-[54px] rounded-2xl border border-slate-200 bg-white px-5 text-sm font-black text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(18);
+              setSubStep('risk');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="inline-flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
+            style={{ backgroundColor: theme.hex }}
+          >
+            <span>{t.buildStage.nextToRisk}</span>
+            <ArrowRight className="h-5 w-5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-5">
-      <GroupCollaborationPanel
-        room={room}
-        me={me}
-        stageId="build"
-        clockOffsetMs={clockOffsetMs}
-        onSaveIdea={onSaveIdea}
-        onSubmitProposal={onSubmitProposal}
-        onVoteItem={onVoteItem}
-        onTakeOverWriter={onTakeOverWriter}
-        onMergeIdea={handleMergeIdea}
-        onAcceptProposal={handleAcceptProposal}
-      />
+    <div className="space-y-4">
+      <div className="rounded-3xl border border-amber-200 bg-white p-4 shadow-sm dark:border-amber-900/50 dark:bg-slate-900">
+        <span
+          className="inline-block rounded-full px-3 py-0.5 text-xs font-black text-white"
+          style={{ backgroundColor: theme.hex }}
+        >
+          {t.buildStage.q3Title}
+        </span>
+        <p className="mt-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+          {t.buildStage.q3Example}
+        </p>
 
-      <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-black text-slate-900 dark:text-white">
-              {t.buildStage.title}
-            </h2>
-            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-              {t.buildStage.subtitle}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {!isWriter && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                <Lock className="h-3 w-3" />
-                Writer-only
-              </span>
-            )}
-            <span
-              className="shrink-0 rounded-2xl px-3 py-1.5 font-mono text-sm font-black text-white"
-              style={{ backgroundColor: theme.hex }}
-            >
-              {rules.length}/3
-            </span>
-          </div>
+        <div className="mt-3 space-y-2">
+          {t.readyRisks.map((risk) => {
+            const selected = me.buildRiskChoice === risk.id;
+            const votes = riskTally.counts[risk.id] ?? 0;
+            const isWinner = riskTally.winner === risk.id && !riskTally.isTied;
+            return (
+              <button
+                key={risk.id}
+                type="button"
+                onClick={() => {
+                  triggerHaptic(20);
+                  onVoteRisk(risk.id);
+                }}
+                className={`flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-2.5 text-left transition-all active:scale-[0.98] ${
+                  selected
+                    ? 'border-amber-500 bg-amber-500 text-white shadow-md'
+                    : isWinner
+                    ? 'border-emerald-400 bg-emerald-50/60 text-slate-900 dark:border-emerald-700 dark:bg-emerald-950/30 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xl leading-none">{risk.emoji}</span>
+                  <div>
+                    <div className="text-sm font-black">{risk.label}</div>
+                    <div
+                      className={`text-xs ${
+                        selected ? 'text-amber-50' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {risk.hint}
+                    </div>
+                  </div>
+                </div>
+                <span className="rounded-full bg-black/15 px-2.5 py-0.5 font-mono text-xs font-black">
+                  {votes}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="mt-4 space-y-2.5">
-          {rules.length > 0 && isWriter && (
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              {t.buildStage.dragHint}
-            </p>
-          )}
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext items={rules.map((r) => r.id)} strategy={verticalListSortingStrategy}>
-              <div className="space-y-2.5">
-                {rules.map((rule, idx) => (
-                  <SortableRuleRow
-                    key={rule.id}
-                    rule={rule}
-                    index={idx}
-                    total={rules.length}
-                    accentHex={theme.hex}
-                    canEdit={isWriter}
-                    onChangeTag={(tag) =>
-                      commitRules(rules.map((r) => (r.id === rule.id ? { ...r, tag } : r)))
-                    }
-                    onMoveUp={() => moveRule(idx, -1)}
-                    onMoveDown={() => moveRule(idx, 1)}
-                    onRemove={() => {
-                      triggerHaptic(14);
-                      commitRules(rules.filter((r) => r.id !== rule.id));
-                    }}
-                  />
-                ))}
-              </div>
-            </SortableContext>
-          </DndContext>
-
-          {rules.length >= 3 && (
-            <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
-              {t.buildStage.maxThreeNote}
-            </p>
-          )}
-        </div>
-
-        {isWriter && rules.length < 3 && (
-          <form
-            className="mt-4 flex flex-col gap-2 sm:flex-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!customRuleText.trim()) return;
-              addRule(customRuleText, defaultTagForGroup, false);
-              setCustomRuleText('');
-            }}
-          >
-            <input
-              type="text"
-              value={customRuleText}
-              onChange={(e) => setCustomRuleText(e.target.value)}
-              placeholder={t.buildStage.customInputPlaceholder}
-              className="min-h-[48px] flex-1 rounded-2xl border border-slate-300 bg-slate-50 px-4 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-            />
-            <button
-              type="submit"
-              disabled={!customRuleText.trim()}
-              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl px-5 text-sm font-extrabold text-white shadow-sm disabled:opacity-40 active:scale-[0.98]"
-              style={{ backgroundColor: theme.hex }}
-            >
-              <Plus className="h-4 w-4" />
-              {t.buildStage.addCustomButton}
-            </button>
-          </form>
-        )}
-
-        {isWriter && rules.length < 3 && (
-          <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {t.buildStage.suggestedHeading} ({phil.shortName})
-              </span>
-              <InterpretationBadge />
+        {riskTally.isTied && canBreakTie && (
+          <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/40">
+            <div className="text-xs font-black text-amber-900 dark:text-amber-200">
+              {t.studentShell.breakTie}
             </div>
-            <div className="space-y-2">
-              {phil.suggestedRules.map((sr) => {
-                const alreadyAdded = rules.some((r) => r.text === sr.text);
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {riskTally.tiedOptions.map((rid) => {
+                const rObj = t.readyRisks.find((r) => r.id === rid);
+                if (!rObj) return null;
                 return (
                   <button
-                    key={sr.id}
+                    key={rid}
                     type="button"
-                    disabled={alreadyAdded}
-                    onClick={() => addRule(sr.text, sr.defaultTag, true)}
-                    className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-2.5 text-left text-sm font-semibold text-slate-700 hover:border-indigo-400 hover:bg-indigo-50/40 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200"
+                    onClick={() => onTieBreak('buildRisk', rid)}
+                    className="min-h-[44px] rounded-xl bg-amber-600 px-3 text-xs font-black text-white"
                   >
-                    <span>{sr.text}</span>
-                    <Plus className="h-5 w-5 shrink-0 text-slate-400" />
+                    {rObj.emoji} {rObj.label}
                   </button>
                 );
               })}
@@ -450,44 +359,76 @@ export function Stage4Build({
         )}
       </div>
 
-      <div className="rounded-3xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm dark:border-amber-900/50 dark:bg-amber-950/20">
-        <div className="flex items-center justify-between gap-2 text-amber-900 dark:text-amber-200">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 shrink-0" />
-            <h3 className="text-base font-black">{t.buildStage.riskHeading}</h3>
+      {/* Optional Bonus Mini-Games Toggle */}
+      <button
+        type="button"
+        onClick={() => setShowBonus((b) => !b)}
+        className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 text-xs font-black text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200"
+      >
+        <Gamepad2 className="h-4 w-4" />
+        {showBonus ? t.buildStage.hideBonus : t.buildStage.bonusButton}
+      </button>
+
+      {showBonus && (
+        <div className="space-y-4">
+          {/* Quick Match Mini-Game */}
+          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-sm font-black">Which move matches?</span>
+              <InterpretationBadge />
+            </div>
+            <div className="space-y-2">
+              {t.decideMoveOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setBonusPick(opt.id)}
+                  className={`min-h-[48px] w-full rounded-xl border px-3 py-2 text-left text-xs font-bold ${
+                    bonusPick === opt.id
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800'
+                  }`}
+                >
+                  {opt.emoji} {opt.label}
+                </button>
+              ))}
+            </div>
+            {bonusPick && (
+              <p className="mt-2 rounded-xl bg-indigo-50 p-2.5 text-xs font-bold text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
+                {t.decideMoveOptions.find((m) => m.id === bonusPick)?.feedback}
+              </p>
+            )}
           </div>
-          {group.riskAuthorName && (
-            <span className="text-xs font-bold">
-              {t.groupWork.writtenBy} {group.riskAuthorName}
-            </span>
-          )}
+
+          <QuickFireGame
+            room={room}
+            studentId={me.id}
+            clockOffsetMs={clockOffsetMs}
+            onAnswer={onQuickFireAnswer}
+          />
         </div>
-        <p className="mt-1 text-xs font-medium text-amber-800/90 dark:text-amber-300/80">
-          {t.buildStage.riskHint}
-        </p>
-        <textarea
-          rows={3}
-          disabled={!isWriter}
-          value={riskDraft}
-          onChange={(e) => setRiskDraft(e.target.value)}
-          onBlur={() => {
-            if (isWriter) onUpdateBuild({ risk: riskDraft });
+      )}
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setSubStep('tags')}
+          className="min-h-[54px] rounded-2xl border border-slate-200 bg-white px-5 text-sm font-black text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          Back
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic(20);
+            onNextStage();
           }}
-          placeholder={t.buildStage.riskPlaceholder}
-          className="mt-3 w-full rounded-2xl border border-amber-300 bg-white p-3.5 text-sm font-medium text-slate-900 focus:border-amber-500 focus:outline-none disabled:bg-amber-50/50 dark:border-amber-800 dark:bg-slate-900 dark:text-white"
-        />
-        {isWriter && (
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(18);
-              onUpdateBuild({ risk: riskDraft });
-            }}
-            className="mt-2 min-h-[48px] w-full rounded-2xl bg-amber-600 px-4 text-sm font-extrabold text-white shadow-sm hover:bg-amber-500 active:scale-[0.98]"
-          >
-            Save Group Risk
-          </button>
-        )}
+          className="inline-flex min-h-[54px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 text-base font-black text-white shadow-md active:scale-[0.98]"
+          style={{ backgroundColor: theme.hex }}
+        >
+          <span>{t.buildStage.nextToShare}</span>
+          <ArrowRight className="h-5 w-5" />
+        </button>
       </div>
     </div>
   );
